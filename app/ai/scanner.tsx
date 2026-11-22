@@ -10,23 +10,14 @@ import {
   Alert,
   Linking,
   ScrollView,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  FadeInUp,
-  Layout,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown, FadeInUp } from 'react-native-reanimated';
 import {
-  X,
   Camera,
   Image as ImageIcon,
-  ShieldCheck,
+  ChevronRight,
   RotateCcw,
   Pencil,
   Calendar,
@@ -34,27 +25,29 @@ import {
   ArrowRight,
   AlertCircle,
   Sparkles,
-  CheckCircle2,
-  FileText,
+  ShieldCheck,
 } from 'lucide-react-native';
 
 import { THEME } from '../../src/constants/theme';
 import { useAppTheme } from '../../src/contexts/theme.context';
 import { useCurrency } from '../../src/contexts/currency.context';
 import { haptics } from '../../src/services/haptics.service';
+import { BottomSheetModal } from '../../src/components/common/BottomSheetModal';
 import {
   aiService,
   ReceiptScanError,
   ScannedReceiptResult,
 } from '../../src/services/ai.service';
 
+type ScannerStep = 'PICKER' | 'PROCESSING' | 'REVIEW' | 'ERROR';
+
 export default function AiReceiptScannerScreen() {
   const router = useRouter();
   const { currentAccent } = useAppTheme();
   const { currencySymbol } = useCurrency();
 
+  const [step, setStep] = useState<ScannerStep>('PICKER');
   const [capturedImageUri, setCapturedImageUri] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
   const [processingStage, setProcessingStage] = useState('Analyzing receipt...');
   const [scanResult, setScanResult] = useState<ScannedReceiptResult | null>(null);
   const [scanError, setScanError] = useState<ReceiptScanError | null>(null);
@@ -65,57 +58,67 @@ export default function AiReceiptScannerScreen() {
 
   const stageIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const clearStageInterval = () => {
+  const clearStageInterval = useCallback(() => {
     if (stageIntervalRef.current) {
       clearInterval(stageIntervalRef.current);
       stageIntervalRef.current = null;
     }
-  };
+  }, []);
 
-  const handleProcessImage = async (uri: string) => {
-    setCapturedImageUri(uri);
-    setIsProcessing(true);
-    setScanResult(null);
-    setScanError(null);
-    setProcessingStage('Preparing receipt image...');
+  const handleClose = useCallback(() => {
+    clearStageInterval();
+    haptics.tap();
+    router.back();
+  }, [clearStageInterval, router]);
 
-    const stages = [
-      'Scanning receipt structure...',
-      'Extracting merchant & line totals...',
-      'Matching category with SplitIt AI...',
-    ];
-    let stageIdx = 0;
-    stageIntervalRef.current = setInterval(() => {
-      stageIdx = (stageIdx + 1) % stages.length;
-      setProcessingStage(stages[stageIdx]);
-    }, 1400);
+  const handleProcessImage = useCallback(
+    async (uri: string) => {
+      setCapturedImageUri(uri);
+      setStep('PROCESSING');
+      setScanResult(null);
+      setScanError(null);
+      setProcessingStage('Preparing receipt image...');
 
-    try {
-      const result = await aiService.scanReceipt(uri);
+      const stages = [
+        'Scanning receipt structure...',
+        'Extracting merchant & totals...',
+        'Matching category with SplitIt AI...',
+      ];
+      let stageIdx = 0;
       clearStageInterval();
-      haptics.confirm();
-      setScanResult(result);
-      setMerchantInput(result.merchant || result.description || 'Receipt');
-      setAmountInput(result.amount > 0 ? String(result.amount) : '');
-    } catch (err: any) {
-      clearStageInterval();
-      haptics.error();
-      if (err instanceof ReceiptScanError) {
-        setScanError(err);
-      } else {
-        setScanError(
-          new ReceiptScanError(
-            'OCR_PARSE_FAILED',
-            err?.message || 'Unable to analyze receipt. Please try another image.'
-          )
-        );
+      stageIntervalRef.current = setInterval(() => {
+        stageIdx = (stageIdx + 1) % stages.length;
+        setProcessingStage(stages[stageIdx]);
+      }, 1400);
+
+      try {
+        const result = await aiService.scanReceipt(uri);
+        clearStageInterval();
+        haptics.confirm();
+        setScanResult(result);
+        setMerchantInput(result.merchant || result.description || 'Receipt');
+        setAmountInput(result.amount > 0 ? String(result.amount) : '');
+        setStep('REVIEW');
+      } catch (err: any) {
+        clearStageInterval();
+        haptics.error();
+        if (err instanceof ReceiptScanError) {
+          setScanError(err);
+        } else {
+          setScanError(
+            new ReceiptScanError(
+              'OCR_PARSE_FAILED',
+              err?.message || 'Unable to analyze receipt. Please try another image.'
+            )
+          );
+        }
+        setStep('ERROR');
       }
-    } finally {
-      setIsProcessing(false);
-    }
-  };
+    },
+    [clearStageInterval]
+  );
 
-  const handleLaunchCamera = async () => {
+  const handleLaunchCamera = useCallback(async () => {
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
@@ -142,8 +145,7 @@ export default function AiReceiptScannerScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const uri = result.assets[0].uri;
-        handleProcessImage(uri);
+        handleProcessImage(result.assets[0].uri);
       }
     } catch (err: any) {
       haptics.error();
@@ -153,10 +155,11 @@ export default function AiReceiptScannerScreen() {
           err?.message || 'Could not launch device camera.'
         )
       );
+      setStep('ERROR');
     }
-  };
+  }, [handleProcessImage]);
 
-  const handleLaunchGallery = async () => {
+  const handleLaunchGallery = useCallback(async () => {
     try {
       haptics.tap();
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -166,30 +169,30 @@ export default function AiReceiptScannerScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const uri = result.assets[0].uri;
-        handleProcessImage(uri);
+        handleProcessImage(result.assets[0].uri);
       }
     } catch (err: any) {
       haptics.error();
       setScanError(
         new ReceiptScanError(
           'IMAGE_PROCESSING_FAILED',
-          err?.message || 'Could not open native photo picker.'
+          err?.message || 'Could not open photo library.'
         )
       );
+      setStep('ERROR');
     }
-  };
+  }, [handleProcessImage]);
 
-  const handleReset = () => {
+  const handleResetToPicker = useCallback(() => {
+    clearStageInterval();
     haptics.tap();
     setCapturedImageUri(null);
     setScanResult(null);
     setScanError(null);
-    setIsProcessing(false);
-    clearStageInterval();
-  };
+    setStep('PICKER');
+  }, [clearStageInterval]);
 
-  const handleUseInExpense = () => {
+  const handleUseInExpense = useCallback(() => {
     if (!scanResult) return;
     haptics.confirm();
 
@@ -207,349 +210,300 @@ export default function AiReceiptScannerScreen() {
           : {}),
       },
     });
-  };
+  }, [amountInput, capturedImageUri, merchantInput, router, scanResult]);
 
-  const handleManualEntry = () => {
+  const handleManualEntry = useCallback(() => {
     haptics.tap();
     router.replace('/expenses/new');
-  };
+  }, [router]);
 
-  const handleClose = () => {
-    haptics.tap();
-    router.back();
-  };
+  // Dynamic titles and subtitles for bottom sheet
+  const sheetTitle =
+    step === 'PICKER'
+      ? 'Scan Receipt'
+      : step === 'PROCESSING'
+      ? 'Scanning Receipt'
+      : step === 'ERROR'
+      ? 'Scan Unsuccessful'
+      : 'Receipt Parsed';
+
+  const sheetSubtitle =
+    step === 'PICKER'
+      ? 'Extract amount and merchant with AI'
+      : step === 'PROCESSING'
+      ? 'Analyzing line items...'
+      : step === 'ERROR'
+      ? 'Receipt detection error'
+      : 'Review details before adding';
+
+  const sheetHeaderRight =
+    step === 'REVIEW' ? (
+      <View style={styles.verifiedHeaderBadge}>
+        <ShieldCheck size={12} color={THEME.colors.success} />
+        <Text style={styles.verifiedHeaderText}>VERIFIED</Text>
+      </View>
+    ) : undefined;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView
-        style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View style={styles.transparentRoot}>
+      <BottomSheetModal
+        visible={true}
+        onClose={handleClose}
+        title={sheetTitle}
+        subtitle={sheetSubtitle}
+        headerRight={sheetHeaderRight}
+        dismissible={step !== 'PROCESSING'}
+        showCloseButton={step !== 'PROCESSING'}
+        maxHeight={step === 'REVIEW' ? '88%' : '75%'}
       >
-        {/* Top Header */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.circleButton}
-            onPress={handleClose}
-            accessibilityRole="button"
-            accessibilityLabel="Close scanner"
-          >
-            <X size={20} color={THEME.colors.text} />
-          </TouchableOpacity>
-
-          <View style={styles.headerTitleColumn}>
-            <View style={styles.headerTitleRow}>
-              <Text style={styles.headerTitle}>AI Receipt Scanner</Text>
+        {/* STEP 1: PICKER POPUP (NO-DIV EDITORIAL DESIGN) */}
+        {step === 'PICKER' && (
+          <Animated.View entering={FadeInDown.duration(200)} style={styles.contentWrap}>
+            {/* Camera Option */}
+            <TouchableOpacity
+              style={styles.optionRow}
+              onPress={handleLaunchCamera}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Take receipt photo with camera"
+            >
               <View
                 style={[
-                  styles.modeBadge,
-                  { borderColor: `${currentAccent.primary}40` },
+                  styles.optionIconNode,
+                  {
+                    backgroundColor: currentAccent.primaryMuted,
+                    borderColor: currentAccent.borderFocus,
+                  },
                 ]}
               >
-                <Sparkles size={11} color={currentAccent.primary} />
-                <Text
-                  style={[styles.modeBadgeText, { color: currentAccent.primary }]}
-                >
-                  NATIVE OCR
-                </Text>
+                <Camera size={20} color={currentAccent.primary} />
               </View>
-            </View>
-            <Text style={styles.headerSubtitle}>
-              Smart receipt extraction powered by SplitIt AI
-            </Text>
-          </View>
-        </View>
-
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* State 1: Ready to pick or capture */}
-          {!capturedImageUri && (
-            <Animated.View entering={FadeInDown.duration(300)} style={styles.hubContainer}>
-              <View style={styles.heroGraphicWrapper}>
-                <View
-                  style={[
-                    styles.heroGraphicCircle,
-                    {
-                      borderColor: `${currentAccent.primary}30`,
-                      backgroundColor: `${currentAccent.primary}10`,
-                    },
-                  ]}
-                >
-                  <FileText size={42} color={currentAccent.primary} />
-                </View>
-                <Text style={styles.heroTitle}>Scan & Split Bills Instantly</Text>
-                <Text style={styles.heroDescription}>
-                  Capture a physical receipt with your native camera or pick a receipt photo
-                  from your gallery to automatically extract merchant, date, and totals.
-                </Text>
+              <View style={styles.optionTextCol}>
+                <Text style={styles.optionTitle}>Take Photo</Text>
+                <Text style={styles.optionSubtitle}>Capture with device camera</Text>
               </View>
+              <ChevronRight size={18} color={THEME.colors.textMuted} />
+            </TouchableOpacity>
 
-              {/* Action Cards */}
-              <View style={styles.actionCardsRow}>
-                {/* Camera Card */}
-                <TouchableOpacity
-                  style={[
-                    styles.actionCard,
-                    { borderColor: `${currentAccent.primary}35` },
-                  ]}
-                  onPress={handleLaunchCamera}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Take receipt photo with camera"
-                >
-                  <View
-                    style={[
-                      styles.actionCardIconCircle,
-                      { backgroundColor: `${currentAccent.primary}20` },
-                    ]}
-                  >
-                    <Camera size={26} color={currentAccent.primary} />
-                  </View>
-                  <Text style={styles.actionCardTitle}>Camera</Text>
-                  <Text style={styles.actionCardSub}>Take a new receipt photo</Text>
-                  <View
-                    style={[
-                      styles.actionCardButton,
-                      { backgroundColor: currentAccent.primary },
-                    ]}
-                  >
-                    <Text style={styles.actionCardButtonText}>Take Photo</Text>
-                  </View>
-                </TouchableOpacity>
+            <View style={styles.hairlineDivider} />
 
-                {/* Gallery Card */}
-                <TouchableOpacity
-                  style={[styles.actionCard, { borderColor: THEME.colors.border }]}
-                  onPress={handleLaunchGallery}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Choose receipt photo from gallery"
-                >
-                  <View
-                    style={[
-                      styles.actionCardIconCircle,
-                      { backgroundColor: THEME.colors.surfaceElevated },
-                    ]}
-                  >
-                    <ImageIcon size={26} color={THEME.colors.text} />
-                  </View>
-                  <Text style={styles.actionCardTitle}>Gallery</Text>
-                  <Text style={styles.actionCardSub}>Pick from photo library</Text>
-                  <View
-                    style={[
-                      styles.actionCardButton,
-                      {
-                        backgroundColor: THEME.colors.surfaceElevated,
-                        borderWidth: 1,
-                        borderColor: THEME.colors.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.actionCardButtonText,
-                        { color: THEME.colors.text },
-                      ]}
-                    >
-                      Choose Photo
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
-
-              {/* Tips Section */}
-              <View style={styles.tipsBox}>
-                <Text style={styles.tipsTitle}>Tips for best OCR accuracy:</Text>
-                <View style={styles.tipItem}>
-                  <CheckCircle2 size={14} color={THEME.colors.notification.payment} />
-                  <Text style={styles.tipText}>
-                    Ensure receipt text and totals are well-lit and in focus.
-                  </Text>
-                </View>
-                <View style={styles.tipItem}>
-                  <CheckCircle2 size={14} color={THEME.colors.notification.payment} />
-                  <Text style={styles.tipText}>
-                    Place receipt flat to avoid glare and crumpled text shadows.
-                  </Text>
-                </View>
-              </View>
-            </Animated.View>
-          )}
-
-          {/* State 2: Processing */}
-          {capturedImageUri && isProcessing && (
-            <Animated.View entering={FadeIn.duration(250)} style={styles.processingContainer}>
-              <View style={styles.previewImageContainer}>
-                <Image
-                  source={{ uri: capturedImageUri }}
-                  style={styles.previewImage}
-                  resizeMode="cover"
-                />
-                <View style={styles.previewImageDimmer} />
-                <View style={styles.spinnerWrapper}>
-                  <ActivityIndicator size="large" color={currentAccent.primary} />
-                  <Text style={styles.processingStageText}>{processingStage}</Text>
-                  <Text style={styles.processingSubText}>
-                    Processing high-resolution receipt image with backend OCR
-                  </Text>
-                </View>
-              </View>
-            </Animated.View>
-          )}
-
-          {/* State 3: Error */}
-          {capturedImageUri && !isProcessing && scanError && (
-            <Animated.View entering={FadeInUp.duration(300)} style={styles.errorContainer}>
-              <View style={styles.errorCard}>
-                <View style={styles.errorHeaderRow}>
-                  <View style={styles.errorIconCircle}>
-                    <AlertCircle size={22} color={THEME.colors.notification.critical} />
-                  </View>
-                  <View style={styles.errorTextColumn}>
-                    <Text style={styles.errorTitle}>Scan Unsuccessful</Text>
-                    <Text style={styles.errorDescription}>{scanError.message}</Text>
-                  </View>
-                </View>
-
-                <View style={styles.errorActionsRow}>
-                  <TouchableOpacity
-                    style={[styles.errorBtn, { backgroundColor: currentAccent.primary }]}
-                    onPress={() => capturedImageUri && handleProcessImage(capturedImageUri)}
-                    accessibilityRole="button"
-                  >
-                    <RotateCcw size={15} color="#ffffff" />
-                    <Text style={styles.errorBtnTextPrimary}>Retry</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.errorBtn, styles.errorBtnSecondary]}
-                    onPress={handleReset}
-                    accessibilityRole="button"
-                  >
-                    <ImageIcon size={15} color={THEME.colors.text} />
-                    <Text style={styles.errorBtnTextSecondary}>Pick Another</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.errorBtn, styles.errorBtnSecondary]}
-                    onPress={handleManualEntry}
-                    accessibilityRole="button"
-                  >
-                    <ArrowRight size={15} color={THEME.colors.text} />
-                    <Text style={styles.errorBtnTextSecondary}>Manual</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </Animated.View>
-          )}
-
-          {/* State 4: Review Parsed Result */}
-          {capturedImageUri && !isProcessing && scanResult && (
-            <Animated.View
-              entering={FadeInUp.duration(320)}
-              layout={Layout.springify()}
-              style={styles.reviewContainer}
+            {/* Gallery Option */}
+            <TouchableOpacity
+              style={styles.optionRow}
+              onPress={handleLaunchGallery}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Choose receipt from photo gallery"
             >
-              {/* Status Header */}
-              <View style={styles.reviewStatusRow}>
-                <View style={styles.verifiedBadge}>
-                  <ShieldCheck size={14} color={THEME.colors.notification.payment} />
-                  <Text style={styles.verifiedBadgeText}>RECEIPT PARSED</Text>
-                </View>
-                <View
+              <View style={styles.optionIconNode}>
+                <ImageIcon size={20} color={THEME.colors.text} />
+              </View>
+              <View style={styles.optionTextCol}>
+                <Text style={styles.optionTitle}>Choose from Gallery</Text>
+                <Text style={styles.optionSubtitle}>Upload receipt photo or screenshot</Text>
+              </View>
+              <ChevronRight size={18} color={THEME.colors.textMuted} />
+            </TouchableOpacity>
+
+            <View style={styles.hairlineDivider} />
+
+            {/* Minimal Footer Note */}
+            <View style={styles.minimalFooter}>
+              <Sparkles size={12} color={currentAccent.primary} />
+              <Text style={styles.minimalFooterText}>
+                Automatic merchant, date & amount detection
+              </Text>
+            </View>
+          </Animated.View>
+        )}
+
+        {/* STEP 2: PROCESSING (SLEEK INLINE SPINNER & THUMBNAIL) */}
+        {step === 'PROCESSING' && (
+          <Animated.View entering={FadeIn.duration(200)} style={styles.processingWrap}>
+            {capturedImageUri && (
+              <Image
+                source={{ uri: capturedImageUri }}
+                style={styles.processingThumb}
+                resizeMode="cover"
+              />
+            )}
+            <ActivityIndicator
+              size="large"
+              color={currentAccent.primary}
+              style={styles.processingSpinner}
+            />
+            <Text style={styles.processingTitle}>{processingStage}</Text>
+            <Text style={styles.processingSub}>SplitIt AI is analyzing the receipt</Text>
+
+            <TouchableOpacity
+              style={styles.cancelProcessingBtn}
+              onPress={handleResetToPicker}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel receipt scanning"
+            >
+              <Text style={styles.cancelProcessingText}>Cancel</Text>
+            </TouchableOpacity>
+          </Animated.View>
+        )}
+
+        {/* STEP 3: FAILED MESSAGE POPUP WITH SLEEK BUTTONS & OPTIONS */}
+        {step === 'ERROR' && (
+          <Animated.View entering={FadeInUp.duration(220)} style={styles.contentWrap}>
+            <View style={styles.errorHero}>
+              <View style={styles.errorIconCircle}>
+                <AlertCircle size={26} color={THEME.colors.danger} />
+              </View>
+              <Text style={styles.errorMessageText}>
+                {scanError?.message || 'Unable to extract receipt details. Please try again.'}
+              </Text>
+            </View>
+
+            <View style={styles.hairlineDivider} />
+
+            {/* Sleek Action Buttons & Options */}
+            <View style={styles.errorButtonsStack}>
+              {capturedImageUri && (
+                <TouchableOpacity
                   style={[
-                    styles.confidencePill,
-                    { borderColor: `${currentAccent.primary}40` },
+                    styles.sleekPrimaryBtn,
+                    { backgroundColor: currentAccent.primary },
+                  ]}
+                  onPress={() => handleProcessImage(capturedImageUri)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry scanning this receipt"
+                >
+                  <RotateCcw size={15} color={THEME.colors.primaryForeground} />
+                  <Text
+                    style={[
+                      styles.sleekPrimaryBtnText,
+                      { color: THEME.colors.primaryForeground },
+                    ]}
+                  >
+                    Retry Scan
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                style={styles.sleekSecondaryBtn}
+                onPress={handleResetToPicker}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Pick another receipt photo"
+              >
+                <ImageIcon size={15} color={THEME.colors.text} />
+                <Text style={styles.sleekSecondaryBtnText}>Pick Another Photo</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.sleekTertiaryBtn}
+                onPress={handleManualEntry}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Enter expense details manually"
+              >
+                <Text
+                  style={[
+                    styles.sleekTertiaryBtnText,
+                    { color: currentAccent.primary },
                   ]}
                 >
-                  <Sparkles size={12} color={currentAccent.primary} />
-                  <Text
-                    style={[styles.confidencePillText, { color: currentAccent.primary }]}
-                  >
-                    Verified Ledger
-                  </Text>
-                </View>
-              </View>
+                  Enter Manually Instead
+                </Text>
+                <ArrowRight size={14} color={currentAccent.primary} />
+              </TouchableOpacity>
+            </View>
+          </Animated.View>
+        )}
 
-              {/* Main Review Card */}
-              <View style={styles.reviewCard}>
-                {/* Thumbnail + Title Row */}
-                <View style={styles.cardTopRow}>
+        {/* STEP 4: VERIFIED PARSED REVIEW POPUP */}
+        {step === 'REVIEW' && scanResult && (
+          <Animated.View entering={FadeInUp.duration(240)} style={styles.contentWrap}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.reviewScrollContent}
+            >
+              {/* Merchant & Date Node */}
+              <View style={styles.reviewTopRow}>
+                {capturedImageUri && (
                   <Image
                     source={{ uri: capturedImageUri }}
-                    style={styles.receiptThumb}
+                    style={styles.reviewThumb}
                     resizeMode="cover"
                   />
-                  <View style={styles.cardTopInfo}>
-                    <Text style={styles.inputFieldLabel}>MERCHANT / TITLE</Text>
-                    <View style={styles.textInputRow}>
-                      <TextInput
-                        style={styles.merchantTextInput}
-                        value={merchantInput}
-                        onChangeText={setMerchantInput}
-                        placeholder="Merchant Name"
-                        placeholderTextColor={THEME.colors.textMuted}
-                        maxLength={50}
-                      />
-                      <Pencil size={13} color={THEME.colors.textMuted} />
-                    </View>
-
-                    <View style={styles.dateRow}>
-                      <Calendar size={13} color={THEME.colors.textMuted} />
-                      <Text style={styles.dateText}>
-                        {scanResult.date || 'Today'}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Amount Spotlight Row */}
-                <View style={styles.amountSpotlightBox}>
-                  <Text style={styles.inputFieldLabel}>DETECTED TOTAL</Text>
-                  <View style={styles.amountInputRow}>
-                    <Text
-                      style={[
-                        styles.currencySymbolText,
-                        { color: currentAccent.primary },
-                      ]}
-                    >
-                      {currencySymbol}
-                    </Text>
+                )}
+                <View style={styles.reviewTopInfo}>
+                  <Text style={styles.fieldLabel}>MERCHANT / TITLE</Text>
+                  <View style={styles.merchantInputRow}>
                     <TextInput
-                      style={styles.amountTextInput}
-                      value={amountInput}
-                      onChangeText={setAmountInput}
-                      keyboardType="decimal-pad"
-                      placeholder="0.00"
+                      style={styles.merchantTextInput}
+                      value={merchantInput}
+                      onChangeText={setMerchantInput}
+                      placeholder="Merchant Name"
                       placeholderTextColor={THEME.colors.textMuted}
+                      maxLength={50}
                     />
+                    <Pencil size={12} color={THEME.colors.textMuted} />
                   </View>
-                </View>
-
-                {/* Category Row */}
-                <View style={styles.categoryRow}>
-                  <View style={styles.categoryPill}>
-                    <Tag size={13} color={currentAccent.primary} />
-                    <Text
-                      style={[
-                        styles.categoryPillText,
-                        { color: currentAccent.primary },
-                      ]}
-                    >
-                      {scanResult.category.master} › {scanResult.category.sub}
+                  <View style={styles.dateRow}>
+                    <Calendar size={11} color={THEME.colors.textMuted} />
+                    <Text style={styles.dateText}>
+                      {scanResult.date || 'Today'}
                     </Text>
                   </View>
+                </View>
+              </View>
+
+              <View style={styles.hairlineDivider} />
+
+              {/* Amount Spotlight Node */}
+              <View style={styles.amountSection}>
+                <Text style={styles.fieldLabel}>DETECTED TOTAL</Text>
+                <View style={styles.amountRow}>
+                  <Text
+                    style={[
+                      styles.currencySymbol,
+                      { color: currentAccent.primary },
+                    ]}
+                  >
+                    {currencySymbol}
+                  </Text>
+                  <TextInput
+                    style={styles.amountInput}
+                    value={amountInput}
+                    onChangeText={setAmountInput}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    placeholderTextColor={THEME.colors.textMuted}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.hairlineDivider} />
+
+              {/* Category Pill */}
+              <View style={styles.categoryWrap}>
+                <View style={styles.categoryPill}>
+                  <Tag size={12} color={currentAccent.primary} />
+                  <Text
+                    style={[
+                      styles.categoryPillText,
+                      { color: currentAccent.primary },
+                    ]}
+                  >
+                    {scanResult.category.master} › {scanResult.category.sub}
+                  </Text>
                 </View>
               </View>
 
               {/* Action Buttons */}
-              <View style={styles.reviewActions}>
+              <View style={styles.reviewActionsStack}>
                 <TouchableOpacity
                   style={[
-                    styles.primaryUseButton,
+                    styles.sleekPrimaryBtn,
                     { backgroundColor: currentAccent.primary },
                   ]}
                   onPress={handleUseInExpense}
@@ -557,396 +511,262 @@ export default function AiReceiptScannerScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Use scanned values in expense"
                 >
-                  <Text style={styles.primaryUseButtonText}>Use in Expense</Text>
-                  <ArrowRight size={18} color="#ffffff" />
+                  <Text
+                    style={[
+                      styles.sleekPrimaryBtnText,
+                      { color: THEME.colors.primaryForeground },
+                    ]}
+                  >
+                    Use in Expense
+                  </Text>
+                  <ArrowRight size={16} color={THEME.colors.primaryForeground} />
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={styles.secondaryRetakeButton}
-                  onPress={handleReset}
+                  style={styles.scanAnotherBtn}
+                  onPress={handleResetToPicker}
                   activeOpacity={0.7}
                   accessibilityRole="button"
-                  accessibilityLabel="Scan another receipt"
+                  accessibilityLabel="Scan another receipt photo"
                 >
-                  <RotateCcw size={16} color={THEME.colors.text} />
-                  <Text style={styles.secondaryRetakeButtonText}>
-                    Scan Another Receipt
-                  </Text>
+                  <RotateCcw size={13} color={THEME.colors.textMuted} />
+                  <Text style={styles.scanAnotherBtnText}>Scan Another</Text>
                 </TouchableOpacity>
               </View>
-            </Animated.View>
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+            </ScrollView>
+          </Animated.View>
+        )}
+      </BottomSheetModal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  transparentRoot: {
     flex: 1,
-    backgroundColor: THEME.colors.background,
+    backgroundColor: 'transparent',
   },
-  keyboardContainer: {
-    flex: 1,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.colors.border,
-    gap: 12,
-  },
-  circleButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: THEME.colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitleColumn: {
-    flex: 1,
-  },
-  headerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: THEME.typography.weight.bold,
-    color: THEME.colors.text,
-  },
-  modeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  contentWrap: {
     gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: THEME.radius.full,
-    borderWidth: 1,
+    paddingVertical: THEME.spacing.xs,
   },
-  modeBadgeText: {
-    fontSize: 9,
-    fontWeight: THEME.typography.weight.bold,
-    letterSpacing: 0.5,
+  hairlineDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: THEME.colors.hairline,
+    marginVertical: THEME.spacing.sm,
   },
-  headerSubtitle: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.normal,
-    color: THEME.colors.textMuted,
-    marginTop: 2,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  hubContainer: {
-    gap: 20,
-  },
-  heroGraphicWrapper: {
-    alignItems: 'center',
-    paddingVertical: 24,
-    paddingHorizontal: 16,
-  },
-  heroGraphicCircle: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  heroTitle: {
-    fontSize: 20,
-    fontWeight: THEME.typography.weight.bold,
-    color: THEME.colors.text,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  heroDescription: {
-    fontSize: 13,
-    fontWeight: THEME.typography.weight.normal,
-    color: THEME.colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 19,
-    maxWidth: 320,
-  },
-  actionCardsRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  actionCard: {
-    flex: 1,
-    backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.lg,
-    borderWidth: 1,
-    padding: 16,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 190,
-  },
-  actionCardIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  actionCardTitle: {
-    fontSize: 16,
-    fontWeight: THEME.typography.weight.bold,
-    color: THEME.colors.text,
-    marginBottom: 4,
-  },
-  actionCardSub: {
-    fontSize: 11,
-    fontWeight: THEME.typography.weight.normal,
-    color: THEME.colors.textMuted,
-    textAlign: 'center',
-    marginBottom: 14,
-  },
-  actionCardButton: {
-    width: '100%',
-    paddingVertical: 10,
-    borderRadius: THEME.radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionCardButtonText: {
-    fontSize: 13,
-    fontWeight: THEME.typography.weight.semibold,
-    color: '#ffffff',
-  },
-  tipsBox: {
-    backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.md,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    padding: 16,
-    gap: 8,
-  },
-  tipsTitle: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.bold,
-    color: THEME.colors.textSecondary,
-    marginBottom: 4,
-  },
-  tipItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  tipText: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.normal,
-    color: THEME.colors.textMuted,
-    flex: 1,
-  },
-  processingContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 20,
-  },
-  previewImageContainer: {
-    width: '100%',
-    height: 380,
-    borderRadius: THEME.radius.xl,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    position: 'relative',
-    backgroundColor: THEME.colors.surface,
-  },
-  previewImage: {
-    width: '100%',
-    height: '100%',
-  },
-  previewImageDimmer: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
-  },
-  spinnerWrapper: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  processingStageText: {
-    fontSize: 16,
-    fontWeight: THEME.typography.weight.bold,
-    color: THEME.colors.text,
-    marginTop: 18,
-    textAlign: 'center',
-  },
-  processingSubText: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.normal,
-    color: THEME.colors.textMuted,
-    marginTop: 6,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  errorContainer: {
-    paddingVertical: 12,
-  },
-  errorCard: {
-    backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.lg,
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.35)',
-    padding: 16,
-    gap: 16,
-  },
-  errorHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  errorIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  errorTextColumn: {
-    flex: 1,
-  },
-  errorTitle: {
-    fontSize: 15,
-    fontWeight: THEME.typography.weight.bold,
-    color: THEME.colors.text,
-  },
-  errorDescription: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.normal,
-    color: THEME.colors.textSecondary,
-    lineHeight: 18,
-    marginTop: 4,
-  },
-  errorActionsRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  errorBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: THEME.radius.md,
-  },
-  errorBtnSecondary: {
-    backgroundColor: THEME.colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-  },
-  errorBtnTextPrimary: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.semibold,
-    color: '#ffffff',
-  },
-  errorBtnTextSecondary: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.semibold,
-    color: THEME.colors.text,
-  },
-  reviewContainer: {
-    gap: 16,
-  },
-  reviewStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: THEME.radius.full,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.35)',
-  },
-  verifiedBadgeText: {
-    fontSize: 11,
-    fontWeight: THEME.typography.weight.bold,
-    color: THEME.colors.notification.payment,
-    letterSpacing: 0.5,
-  },
-  confidencePill: {
+
+  /* ── Verified Header Badge ── */
+  verifiedHeaderBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: THEME.radius.full,
+    backgroundColor: THEME.colors.successMuted,
+    borderWidth: 1,
+    borderColor: THEME.colors.successBorder,
+  },
+  verifiedHeaderText: {
+    fontSize: 10,
+    fontWeight: THEME.typography.weight.bold,
+    color: THEME.colors.success,
+    letterSpacing: 0.5,
+  },
+
+  /* ── Editorial Option Rows (No-Div) ── */
+  optionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: THEME.spacing.md,
+    gap: THEME.spacing.md,
+  },
+  optionIconNode: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: THEME.colors.surfaceElevated,
     borderWidth: 1,
+    borderColor: THEME.colors.border,
   },
-  confidencePillText: {
-    fontSize: 11,
+  optionTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  optionTitle: {
+    fontSize: THEME.typography.size.subtitle,
     fontWeight: THEME.typography.weight.semibold,
+    color: THEME.colors.text,
   },
-  reviewCard: {
-    backgroundColor: THEME.colors.surface,
-    borderRadius: THEME.radius.lg,
+  optionSubtitle: {
+    fontSize: THEME.typography.size.caption,
+    fontWeight: THEME.typography.weight.normal,
+    color: THEME.colors.textMuted,
+  },
+  minimalFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingTop: THEME.spacing.sm,
+    paddingBottom: THEME.spacing.xs,
+  },
+  minimalFooterText: {
+    fontSize: 11,
+    fontWeight: THEME.typography.weight.normal,
+    color: THEME.colors.textMuted,
+  },
+
+  /* ── Processing State ── */
+  processingWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: THEME.spacing.xl,
+    gap: THEME.spacing.sm,
+  },
+  processingThumb: {
+    width: 76,
+    height: 76,
+    borderRadius: THEME.radius.md,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    padding: 16,
-    gap: 16,
+    marginBottom: THEME.spacing.sm,
   },
-  cardTopRow: {
+  processingSpinner: {
+    marginVertical: THEME.spacing.xs,
+  },
+  processingTitle: {
+    fontSize: THEME.typography.size.subtitle,
+    fontWeight: THEME.typography.weight.bold,
+    color: THEME.colors.text,
+    textAlign: 'center',
+  },
+  processingSub: {
+    fontSize: THEME.typography.size.caption,
+    fontWeight: THEME.typography.weight.normal,
+    color: THEME.colors.textMuted,
+    textAlign: 'center',
+  },
+  cancelProcessingBtn: {
+    paddingVertical: THEME.spacing.sm,
+    paddingHorizontal: THEME.spacing.lg,
+    marginTop: THEME.spacing.md,
+  },
+  cancelProcessingText: {
+    fontSize: THEME.typography.size.body,
+    fontWeight: THEME.typography.weight.medium,
+    color: THEME.colors.textMuted,
+  },
+
+  /* ── Error Popup Node & Buttons ── */
+  errorHero: {
+    alignItems: 'center',
+    paddingVertical: THEME.spacing.md,
+    gap: THEME.spacing.md,
+  },
+  errorIconCircle: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: THEME.colors.dangerMuted,
+    borderWidth: 1,
+    borderColor: THEME.colors.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  errorMessageText: {
+    fontSize: THEME.typography.size.body,
+    fontWeight: THEME.typography.weight.normal,
+    color: THEME.colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+    paddingHorizontal: THEME.spacing.md,
+  },
+  errorButtonsStack: {
+    gap: THEME.spacing.sm,
+    paddingTop: THEME.spacing.xs,
+  },
+
+  /* ── Sleek Shared Buttons ── */
+  sleekPrimaryBtn: {
     flexDirection: 'row',
-    gap: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 13,
+    borderRadius: THEME.radius.md,
   },
-  receiptThumb: {
-    width: 72,
-    height: 72,
+  sleekPrimaryBtnText: {
+    fontSize: THEME.typography.size.body,
+    fontWeight: THEME.typography.weight.semibold,
+  },
+  sleekSecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
     borderRadius: THEME.radius.md,
     backgroundColor: THEME.colors.surfaceElevated,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
-  cardTopInfo: {
-    flex: 1,
-    justifyContent: 'center',
-    gap: 4,
+  sleekSecondaryBtnText: {
+    fontSize: THEME.typography.size.body,
+    fontWeight: THEME.typography.weight.medium,
+    color: THEME.colors.text,
   },
-  inputFieldLabel: {
-    fontSize: 10,
-    fontWeight: THEME.typography.weight.bold,
-    color: THEME.colors.textMuted,
-    letterSpacing: 0.5,
-  },
-  textInputRow: {
+  sleekTertiaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: THEME.colors.surfaceElevated,
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: THEME.spacing.sm,
+  },
+  sleekTertiaryBtnText: {
+    fontSize: THEME.typography.size.body,
+    fontWeight: THEME.typography.weight.medium,
+  },
+
+  /* ── Review Popup Content ── */
+  reviewScrollContent: {
+    gap: 6,
+    paddingBottom: THEME.spacing.sm,
+  },
+  reviewTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: THEME.spacing.md,
+    paddingVertical: THEME.spacing.xs,
+  },
+  reviewThumb: {
+    width: 60,
+    height: 60,
     borderRadius: THEME.radius.sm,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+  },
+  reviewTopInfo: {
+    flex: 1,
+    gap: 3,
+  },
+  fieldLabel: {
+    fontSize: 10,
+    fontWeight: THEME.typography.weight.bold,
+    color: THEME.colors.textMuted,
+    letterSpacing: 0.6,
+  },
+  merchantInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   merchantTextInput: {
     flex: 1,
-    fontSize: 14,
+    fontSize: THEME.typography.size.subtitle,
     fontWeight: THEME.typography.weight.semibold,
     color: THEME.colors.text,
     padding: 0,
@@ -954,86 +774,65 @@ const styles = StyleSheet.create({
   dateRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 2,
+    gap: 5,
   },
   dateText: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.normal,
+    fontSize: 11,
     color: THEME.colors.textMuted,
   },
-  amountSpotlightBox: {
-    backgroundColor: THEME.colors.surfaceElevated,
-    borderRadius: THEME.radius.md,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    padding: 14,
-    gap: 6,
+  amountSection: {
+    paddingVertical: THEME.spacing.xs,
+    gap: 2,
   },
-  amountInputRow: {
+  amountRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
-  currencySymbolText: {
+  currencySymbol: {
     fontSize: 26,
     fontWeight: THEME.typography.weight.bold,
   },
-  amountTextInput: {
+  amountInput: {
     flex: 1,
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: THEME.typography.weight.bold,
     color: THEME.colors.text,
     padding: 0,
   },
-  categoryRow: {
+  categoryWrap: {
     flexDirection: 'row',
+    paddingVertical: THEME.spacing.xs,
   },
   categoryPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: THEME.radius.full,
     backgroundColor: THEME.colors.surfaceElevated,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
   categoryPillText: {
-    fontSize: 12,
-    fontWeight: THEME.typography.weight.semibold,
+    fontSize: 11,
+    fontWeight: THEME.typography.weight.medium,
   },
-  reviewActions: {
-    gap: 10,
+  reviewActionsStack: {
+    gap: THEME.spacing.sm,
+    paddingTop: THEME.spacing.md,
   },
-  primaryUseButton: {
+  scanAnotherBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
-    paddingVertical: 14,
-    borderRadius: THEME.radius.md,
+    gap: 6,
+    paddingVertical: THEME.spacing.sm,
   },
-  primaryUseButtonText: {
-    fontSize: 15,
-    fontWeight: THEME.typography.weight.bold,
-    color: '#ffffff',
-  },
-  secondaryRetakeButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: THEME.radius.md,
-    backgroundColor: THEME.colors.surface,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-  },
-  secondaryRetakeButtonText: {
-    fontSize: 13,
-    fontWeight: THEME.typography.weight.semibold,
-    color: THEME.colors.text,
+  scanAnotherBtnText: {
+    fontSize: THEME.typography.size.caption,
+    fontWeight: THEME.typography.weight.medium,
+    color: THEME.colors.textMuted,
   },
 });

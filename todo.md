@@ -1,5 +1,30 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Sleek Sliding Popup & Open Editorial No-Div Scanner Redesign (`app/ai/scanner.tsx`)** 🎨 ⚡ 📱 🛡️ ✨ ✅:
+  - **Replaced Full-Page Scanner with Sliding Bottom Sheet (`BottomSheetModal`)**:
+    - Replaced the full-screen layout with an elegant sliding bottom sheet modal matching SplitIt's flagship bottom sheet architecture.
+    - Updated `app/_layout.tsx` to set `ai/scanner` as `presentation: 'transparentModal'`, `animation: 'none'`, and `contentStyle: { backgroundColor: 'transparent' }` so the underlying screen remains visible under the dimmed scrim.
+  - **Open Editorial "No-Div" Design Philosophy**:
+    - Abolished bulky card soup, heavy boxes, and walls of text.
+    - Clean editorial rows separated by continuous hairlines (`THEME.colors.hairline`):
+      - "Take Photo" with dynamic accent-tinted camera icon node, semibold title, subtle caption, and chevron.
+      - "Choose from Gallery" with elevated surface icon node, caption, and chevron.
+      - Minimalist single-line footer badge (`Sparkles` icon + "Automatic merchant, date & amount detection").
+  - **Dedicated Failed Message Popup with Sleek Actions & Options**:
+    - Transformed inline error box into an elegant failure popup bottom sheet.
+    - Subtle red-glow alert node (`THEME.colors.dangerMuted` / `THEME.colors.danger`), honest error message from `ReceiptScanError`.
+    - Sleek stacked action options:
+      - Primary: "Retry Scan" with `RotateCcw` icon and active accent background.
+      - Secondary: "Pick Another Photo" with `ImageIcon` on elevated surface.
+      - Tertiary: "Enter Manually Instead" linking directly to `/expenses/new`.
+  - **Sleek Processing & Verified Review States**:
+    - Processing state shows rounded thumbnail preview, `ActivityIndicator` in accent color, dynamic stage text, and a quick "Cancel" option.
+    - Review state displays verified badge, editable merchant, active currency amount spotlight, and "Use in Expense" primary CTA.
+  - **Strict Theme & Quality Verification**:
+    - 100% compliant with theme rules: zero hardcoded colors (`THEME.colors.*` only), zero debug console logs.
+    - `npx tsc --noEmit` passed with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Native System Image Picker & Camera Architecture Rewrite (`app/ai/scanner.tsx`)** ✨ 🎨 ⚡ 📱 🛡️ 🧹 ✅:
   - **Purged Custom Camera Viewfinder & Embedded Native Module**:
     - Completely removed custom in-app camera viewfinder (optical laser worklets, framing brackets, zoom ladders, manual torch controls, and gesture focus rings).
