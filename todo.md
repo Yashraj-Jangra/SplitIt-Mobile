@@ -1,6 +1,23 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
-- **Clean Native Stack Transitions & Predictive Back Architecture Restoration** 🐛 🎨 ⚡ 📱 🛡️ ✅:
+- **Native System Image Picker & Camera Architecture Rewrite (`app/ai/scanner.tsx`)** ✨ 🎨 ⚡ 📱 🛡️ 🧹 ✅:
+  - **Purged Custom Camera Viewfinder & Embedded Native Module**:
+    - Completely removed custom in-app camera viewfinder (optical laser worklets, framing brackets, zoom ladders, manual torch controls, and gesture focus rings).
+    - Deleted local native module `modules/expo-embedded-photo-picker/` and its dependency entry in `package.json` & `tsconfig.json`.
+    - Deleted `src/components/media/EmbeddedPhotoPickerSheet.tsx` and `src/components/media/index.ts`.
+  - **Clean Native System Integration via `expo-image-picker`**:
+    - Direct integration with Android's official system Photo Picker popup via `ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85, allowsEditing: false })` (zero storage permissions required).
+    - Direct integration with native system Camera via `ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85, allowsEditing: false })` (delegates capture to device's native OEM camera with autofocus and HDR).
+  - **Clean, Modular Studio UI Flow**:
+    - Visual hub with two prominent hero action cards: "Camera" and "Gallery", accompanied by scanning tips.
+    - Clean processing state with image preview, dark dimmer, and stage progression indicator.
+    - Verified Review card with editable merchant input, editable amount input with active currency symbol, AI category pill, and date.
+    - Direct "Use in Expense" primary CTA routing to `/expenses/new` with pre-filled fields.
+    - Honest, diagnostic error card handling `ReceiptScanError` with retry, pick another, and manual entry options (zero fake data).
+  - **Verification & Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+    - Android native Kotlin compilation passed cleanly: `:app:compileDebugKotlin` -> `BUILD SUCCESSFUL`.
   - **Eradicated Conflicting Activity-Level Window Scaling**:
     - Removed custom `setupPredictiveBack` callback from `android/app/src/main/java/com/splitit/app/MainActivity.kt` and `plugins/withPredictiveBack.js` that was intercepting `onBackPressedDispatcher` to manually scale and translate `android.R.id.content`.
     - Eliminated the double-animation bug where the whole Activity view scaled and snapped back, followed by React Native Screens playing a second transition.
