@@ -122,11 +122,9 @@ function NavigationGate() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: THEME.colors.background },
-            animation: Platform.OS === 'ios' ? 'default' : 'slide_from_right',
+            animation: 'default',
             gestureEnabled: true,
-            gestureDirection: 'horizontal',
             fullScreenGestureEnabled: Platform.OS === 'ios',
-            animationMatchesGesture: true,
             freezeOnBlur: false,
           }}
         >

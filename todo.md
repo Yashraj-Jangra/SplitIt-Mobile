@@ -1,5 +1,20 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Clean Native Stack Transitions & Predictive Back Architecture Restoration** 🐛 🎨 ⚡ 📱 🛡️ ✅:
+  - **Eradicated Conflicting Activity-Level Window Scaling**:
+    - Removed custom `setupPredictiveBack` callback from `android/app/src/main/java/com/splitit/app/MainActivity.kt` and `plugins/withPredictiveBack.js` that was intercepting `onBackPressedDispatcher` to manually scale and translate `android.R.id.content`.
+    - Eliminated the double-animation bug where the whole Activity view scaled and snapped back, followed by React Native Screens playing a second transition.
+  - **Native Screen Transitions & OS Gesture Alignment (`app/_layout.tsx`)**:
+    - Restored `animation: 'default'` across the root Stack, allowing `react-native-screens` to handle transitions natively (leveraging built-in `anim-v33` predictive back on Android 14+ and native slide/fade on older Android).
+    - Preserved dedicated modal configurations (`presentation: 'modal'`, `animation: 'slide_from_bottom'`) and transparent modal (`expenses/new` with `presentation: 'transparentModal'`, `animation: 'none'`).
+    - Purged dead experimental `src/components/common/InteractiveSwipeBack.tsx`.
+  - **Production State-Aware Fallback Navigation (`src/hooks/useSafeBack.ts`)**:
+    - Verified `useSafeBack` hook correctly delegates to native stack when history exists, while catching hardware/gesture back presses on deep link or cold-start screens to replace to `fallbackRoute`.
+  - **Verification**:
+    - `cmd /c "cd android && gradlew :app:compileDebugKotlin"` -> `BUILD SUCCESSFUL`.
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Android Embedded Photo Picker Native Module & Zero Mock Data Policy Enforcement** ✨ 🛡️ 📱 🎨 ⚡ 🚀 ✅:
   - **Local Expo Native Module (`modules/expo-embedded-photo-picker/`)**:
     - Wrapped Android Jetpack's `EmbeddedPhotoPickerView` (`androidx.photopicker:photopicker-embedded:1.0.0-alpha03`) in an `ExpoView`.
