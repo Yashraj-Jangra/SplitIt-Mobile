@@ -15,6 +15,7 @@ export interface RecordSettlementParams {
   amount: number;
   method: 'upi' | 'cash' | 'bank_transfer';
   notes?: string;
+  date?: string;
 }
 
 export interface GroupSettlementItem {
@@ -431,6 +432,8 @@ export const settlementService = {
       method: string;
       notes?: string;
       date?: string;
+      paidById?: string;
+      paidToId?: string;
     }
   ): Promise<{ success: boolean; error?: string }> {
     const currentUser = await authService.getCachedUser();
@@ -577,6 +580,7 @@ export const settlementService = {
           amount: exactAmount,
           method: params.method || 'cash',
           notes: params.notes,
+          date: params.date,
         };
 
         const res = await fetch(`${API_BASE_URL}/api/settlements`, {

@@ -33,7 +33,6 @@ import {
 import { ElongatedArrowRight } from '../../src/components/common/ElongatedArrowRight';
 import { THEME } from '../../src/constants/theme';
 import { settlementService, SettlementDetailModel } from '../../src/services/settlement.service';
-import { EditSettlementModal } from '../../src/components/settlements/EditSettlementModal';
 import { authService } from '../../src/services/auth.service';
 import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 import { haptics } from '../../src/services/haptics.service';
@@ -70,7 +69,6 @@ export default function SettlementDetailScreen() {
   const settlementId = Array.isArray(params.id) ? params.id[0] : params.id;
   const rawGroupId = Array.isArray(params.groupId) ? params.groupId[0] : (params.groupId || '');
   const [groupId, setGroupId] = useState(rawGroupId);
-  const [showEditModal, setShowEditModal] = useState(false);
 
   const [settlement, setSettlement] = useState<SettlementDetailModel | null>(() => {
     const inMem = settlementService.getInMemorySettlementDetails(settlementId);
@@ -189,6 +187,18 @@ export default function SettlementDetailScreen() {
     return unsub;
   }, [settlementId, groupId, fetchSettlement]);
 
+  const handleOpenEdit = () => {
+    if (!requireOnline('edit this settlement')) return;
+    haptics.tap();
+    router.push({
+      pathname: '/settle/new',
+      params: {
+        settlementId,
+        groupId: settlement?.groupId || groupId,
+      },
+    });
+  };
+
   const handleDelete = () => {
     if (!requireOnline('delete a settlement')) return;
     haptics.warning();
@@ -289,10 +299,7 @@ export default function SettlementDetailScreen() {
 
         <View style={styles.headerRightActions}>
           <TouchableOpacity
-            onPress={() => {
-              haptics.tap();
-              setShowEditModal(true);
-            }}
+            onPress={handleOpenEdit}
             style={styles.frostedIconButton}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
@@ -594,16 +601,6 @@ export default function SettlementDetailScreen() {
           </View>
         </KeyboardStickyBottomBar>
       </View>
-
-      <EditSettlementModal
-        visible={showEditModal}
-        settlement={settlement}
-        onClose={() => setShowEditModal(false)}
-        onSuccess={(updated) => {
-          setSettlement((prev) => (prev ? { ...prev, ...updated } : null));
-          fetchSettlement();
-        }}
-      />
     </SafeAreaView>
   );
 }

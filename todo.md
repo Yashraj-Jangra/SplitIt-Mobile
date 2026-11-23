@@ -1,5 +1,28 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Settlement Add & Edit Screen Unification with Date Picker, Notes & Web Ecosystem Parity** ✨ 📱 ⚡ 🎨 🛡️ ✅:
+  - **Screen Unification & Separate Modal Removal**:
+    - Removed the old separate popup modal [`src/components/settlements/EditSettlementModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/settlements/EditSettlementModal.tsx) via `git rm`.
+    - In [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), updated the pencil edit button to route directly to `/settle/new?settlementId=...&groupId=...`, matching the exact pattern used in [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx) and [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx).
+  - **Shared Screen Add & Edit Mode in [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx)**:
+    - Added support for `settlementId` and `editId` params to determine `isEditMode`.
+    - Added hydration `useEffect` to fetch existing settlement details via `settlementService.getInMemorySettlementDetails` / `getCachedSettlementDetails` / `getSettlementDetails`.
+    - Pre-populates amount, payer, payee, date, notes, and payment method (cash vs. UPI).
+    - Captured initial state snapshot (`initialSnapshot`) and implemented change detection (`hasChanges`) to prevent redundant updates, display the `"Settlement details unchanged"` status pill, and dynamically update the button title between `"No changes to save"` and `"Save Changes (₹X.XX)"`.
+    - Added full-screen loading skeleton state (`QuantumSpinner`) while existing settlement data is hydrating.
+    - Locked the group switcher in edit mode with user feedback to protect financial ledger integrity across groups.
+  - **Date Picker & Notes Feature Additions**:
+    - Added accessory pills row below the amount input: Calendar Date pill (`dateDisplayLabel` with "Today", "Yesterday", or formatted short date) and Add Note pill.
+    - Integrated [`src/components/common/DatePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DatePickerModal.tsx) for settlement date selection.
+    - Added expandable inline note input (`maxLength={100}`, multiline, auto-focus, done confirmation button) matching Web's 100-character constraint.
+    - Updated `performRecordSettlement` and `handleSubmit` to propagate `notes` and `date` in both create and edit flows.
+  - **Service & Web Contract Parity**:
+    - Updated [`src/services/settlement.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/settlement.service.ts) `recordSettlement` and `updateSettlement` methods to include `date` and `notes`.
+    - Verified strict contract parity with Web app endpoints (`PUT /api/settlements/[id]` and `POST /api/settlements`), supporting payer, payee, amount, date, notes, and payment method.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
 - **Chat & Comment Inputs Keyboard Docking & Bottom Spacing Normalization** 🐛 📱 ⚡ ⌨️ 🎨 🛡️ ✅:
   - **Root Cause Identified (Conflicting KeyboardAvoidingView & Inflated Padding on Android)**:
     - In [`app/ai/chat.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/chat.tsx), [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx), [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), and [`app/support/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/[id].tsx), layouts were wrapped in `<KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>` while nesting `<KeyboardStickyBottomBar insideKeyboardAvoidingView>`.
