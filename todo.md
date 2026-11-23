@@ -1,5 +1,19 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Group Details Tab Swipe Scrolling, List Cutting & Overscroll Resolution** 🐛 📱 ⚡ 🎨 🛡️ ✅:
+  - **Issues Resolved**:
+    1. **List Clipping / Cutting**: When switching or swiping between tabs, the sliding stage used an absolute positioning layout inside an artificial container whose height was governed by `stageHeight` with `overflow: 'hidden'`. If target tab height was stale, unmeasured, or measured on a loading skeleton, `stageHeight` locked the container to a small height, and `overflow: 'hidden'` physically severed and hid the rest of the list.
+    2. **Overscroll Void into Blank Space**: When switching from a tall tab (e.g. 50 expenses) to a shorter tab (e.g. Balances), unmeasured tabs fell back to the previous tab's large height, leaving thousands of pixels of empty black space below content where the user could freely scroll.
+    3. **Conflicting Animated Vertical Scroll on Horizontal Swipe**: During a horizontal swipe gesture across tabs, if scrolled past the sticky threshold, the code fired `scrollViewRef.current?.scrollTo?.({ y: stickyThreshold, animated: true })`. Running an animated native vertical scroll simultaneously while Reanimated animated `stageHeight` caused native Android `ScrollView` to fight gestures, snap erratically, or overshoot.
+  - **Natural-Flow Architecture Implemented in [`app/groups/[id]/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/groups/[id]/index.tsx)**:
+    - **Natural In-Flow Layout**: Removed the synthetic 2-window absolute-positioned sliding stage and its manual height interpolation (`stageHeight`, `slideProgress`, `tabHeightsRef`, `onTabContentLayout`). The active tab is now rendered in natural document flow (`position: 'relative'`) with `minHeight: minTabHeight`. The master `ScrollView` calculates content bounds naturally without truncation or dead space.
+    - **Hardware-Accelerated Directional Slide & Fade**: Bound tab content to `tabContentAnimatedStyle` using `tabContentProgress` and `isMovingRight` for a smooth, GPU-accelerated horizontal slide (24dp -> 0dp) and fade (0.35 -> 1.0) over 220ms with Material 3 cubic bezier easing (`Easing.bezier(0.22, 1, 0.36, 1)`).
+    - **Gesture Isolation & Safe Docking**: Tuned `tabSwipeGesture` with `failOffsetY([-18, 18])` and velocity threshold 250 to prevent horizontal tab swipes from conflicting with vertical list scrolling. Replaced animated scroll with instantaneous scroll docking (`animated: false`) when already scrolled past the sticky threshold.
+    - **Removed `overflow: 'hidden'` and `slidingWindow`**: Eliminated artificial bounding wrappers, restoring full height visibility across all tab states.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
 - **Settlement Info Divless Audit Logs & Details Table Removal** 🎨 📱 ⚡ 🛡️ ✅:
   - **Divless Design Parity**: Removed the card/div wrapper (`backgroundColor`, `borderRadius: 14`, `borderWidth`, and `paddingHorizontal: 16`) enclosing `logsList` in [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx). Converted to the open, editorial hairline-separated structure matching expense details.
   - **Sizing & Token Alignment**: Aligned `scrollContent` (`paddingHorizontal: 18`, `gap: 22`), `historySection`, `countBadge` (`borderRadius: THEME.radius.full`), `logTypePill` (`borderRadius: THEME.radius.full`), and comment bubbles with the exact tokens and widths used in expense records.
