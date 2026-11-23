@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import {
   Modal,
   View,
@@ -19,6 +19,7 @@ import Animated, {
   withSpring,
   withTiming,
   runOnJS,
+  Easing,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
@@ -57,20 +58,73 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
 }: BottomSheetModalProps) {
   const insets = useSafeAreaInsets();
   const { progress } = useReanimatedKeyboardAnimation();
-  const translateY = useSharedValue(0);
+
+  const [isModalOpen, setIsModalOpen] = useState(visible);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  const isClosingRef = useRef(false);
+
+  const backdropOpacity = useSharedValue(0);
+  const translateY = useSharedValue(500);
+
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setIsModalOpen(true);
+      isClosingRef.current = false;
+    }
+  }
+
+  const animateOpen = useCallback(() => {
+    isClosingRef.current = false;
+    setIsModalOpen(true);
+    backdropOpacity.value = 0;
+    translateY.value = 500;
+    backdropOpacity.value = withTiming(1, {
+      duration: 250,
+      easing: Easing.out(Easing.cubic),
+    });
+    translateY.value = withSpring(0, {
+      damping: 28,
+      stiffness: 280,
+      mass: 0.8,
+    });
+  }, [backdropOpacity, translateY]);
+
+  const animateClose = useCallback((callback?: () => void) => {
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
+    Keyboard.dismiss();
+
+    backdropOpacity.value = withTiming(0, {
+      duration: 180,
+      easing: Easing.in(Easing.quad),
+    });
+    translateY.value = withTiming(550, {
+      duration: 220,
+      easing: Easing.in(Easing.cubic),
+    }, (finished) => {
+      if (finished) {
+        runOnJS(setIsModalOpen)(false);
+        if (callback) {
+          runOnJS(callback)();
+        }
+      }
+    });
+  }, [backdropOpacity, translateY]);
+
+  const handleClose = useCallback(() => {
+    if (!dismissible || isClosingRef.current) return;
+    haptics.tap();
+    animateClose(onClose);
+  }, [dismissible, animateClose, onClose]);
 
   useEffect(() => {
     if (visible) {
-      translateY.value = 0;
+      animateOpen();
+    } else if (isModalOpen && !isClosingRef.current) {
+      animateClose();
     }
-  }, [visible, translateY]);
-
-  const handleClose = () => {
-    if (!dismissible) return;
-    Keyboard.dismiss();
-    haptics.tap();
-    onClose();
-  };
+  }, [visible, isModalOpen, animateOpen, animateClose]);
 
   // Dedicated PanResponder for drag handle (claims immediately on touch start)
   const handlePanResponder = useMemo(
@@ -79,30 +133,27 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
         onStartShouldSetPanResponder: () => dismissible,
         onMoveShouldSetPanResponder: () => dismissible,
         onPanResponderMove: (_, gestureState) => {
-          if (!dismissible) return;
+          if (!dismissible || isClosingRef.current) return;
           if (gestureState.dy > 0) {
             translateY.value = gestureState.dy;
           }
         },
         onPanResponderRelease: (_, gestureState) => {
-          if (!dismissible) return;
+          if (!dismissible || isClosingRef.current) return;
           if (gestureState.dy > 60 || gestureState.vy > 0.5) {
-            Keyboard.dismiss();
             haptics.tap();
-            translateY.value = withTiming(600, { duration: 160 }, (finished) => {
-              if (finished) {
-                runOnJS(onClose)();
-              }
-            });
+            animateClose(onClose);
           } else {
             translateY.value = withSpring(0, { damping: 24, stiffness: 260 });
           }
         },
         onPanResponderTerminate: () => {
-          translateY.value = withSpring(0, { damping: 24, stiffness: 260 });
+          if (!isClosingRef.current) {
+            translateY.value = withSpring(0, { damping: 24, stiffness: 260 });
+          }
         },
       }),
-    [dismissible, onClose, translateY]
+    [dismissible, onClose, translateY, animateClose]
   );
 
   // PanResponder for header row (only claims on actual downward drag, letting taps reach buttons)
@@ -111,35 +162,45 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, gestureState) => {
-          if (!dismissible) return false;
+          if (!dismissible || isClosingRef.current) return false;
           return gestureState.dy > 5 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx) * 1.2;
         },
         onPanResponderMove: (_, gestureState) => {
-          if (!dismissible) return;
+          if (!dismissible || isClosingRef.current) return;
           if (gestureState.dy > 0) {
             translateY.value = gestureState.dy;
           }
         },
         onPanResponderRelease: (_, gestureState) => {
-          if (!dismissible) return;
+          if (!dismissible || isClosingRef.current) return;
           if (gestureState.dy > 60 || gestureState.vy > 0.5) {
-            Keyboard.dismiss();
             haptics.tap();
-            translateY.value = withTiming(600, { duration: 160 }, (finished) => {
-              if (finished) {
-                runOnJS(onClose)();
-              }
-            });
+            animateClose(onClose);
           } else {
             translateY.value = withSpring(0, { damping: 24, stiffness: 260 });
           }
         },
         onPanResponderTerminate: () => {
-          translateY.value = withSpring(0, { damping: 24, stiffness: 260 });
+          if (!isClosingRef.current) {
+            translateY.value = withSpring(0, { damping: 24, stiffness: 260 });
+          }
         },
       }),
-    [dismissible, onClose, translateY]
+    [dismissible, onClose, translateY, animateClose]
   );
+
+  const animatedBackdropStyle = useAnimatedStyle(() => {
+    // Soften backdrop as sheet is dragged down
+    const dragDimFactor = interpolate(
+      translateY.value,
+      [0, 300],
+      [1, 0.25],
+      'clamp'
+    );
+    return {
+      opacity: backdropOpacity.value * dragDimFactor,
+    };
+  });
 
   const animatedSheetStyle = useAnimatedStyle(() => {
     // Robust baseline to guarantee safe clearance above Android 3-button & gesture nav bars
@@ -156,29 +217,36 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
     };
   });
 
-  if (!visible) return null;
+  if (!isModalOpen && !visible) return null;
 
   return (
     <Modal
-      visible={visible}
+      visible={isModalOpen}
       transparent
-      animationType="slide"
+      animationType="none"
       statusBarTranslucent
       onRequestClose={dismissible ? handleClose : undefined}
     >
       <View style={styles.modalOverlay}>
-        {/* Full-screen backdrop touchable to dismiss */}
-        <TouchableOpacity
-          style={StyleSheet.absoluteFill}
-          activeOpacity={1}
-          onPress={dismissible ? handleClose : undefined}
-          disabled={!dismissible}
-          accessibilityRole={dismissible ? 'button' : 'none'}
-          accessibilityLabel={dismissible ? 'Dismiss sheet' : undefined}
-        />
+        {/* Full-screen backdrop touchable to dismiss — purely fades in/out across the entire screen */}
+        <Animated.View
+          style={[
+            styles.backdrop,
+            animatedBackdropStyle,
+          ]}
+        >
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={dismissible ? handleClose : undefined}
+            disabled={!dismissible}
+            accessibilityRole={dismissible ? 'button' : 'none'}
+            accessibilityLabel={dismissible ? 'Dismiss sheet' : undefined}
+          />
+        </Animated.View>
 
         <KeyboardAvoidingView
-          behavior="padding"
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           keyboardVerticalOffset={0}
           style={styles.keyboardWrap}
         >
@@ -237,8 +305,15 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
     justifyContent: 'flex-end',
+  },
+  backdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
   },
   keyboardWrap: {
     width: '100%',

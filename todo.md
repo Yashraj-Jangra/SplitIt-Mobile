@@ -1,5 +1,18 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Sliding Popup Dimmed Backdrop Fade Transition Decoupling** 🎨 ⚡ 📱 🛡️ ✨ ✅:
+  - **Decoupled Backdrop Fade from Sheet Slide**:
+    - Discovered that `<Modal animationType="slide">` on [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx) caused the entire window (including the full-screen dark scrim `rgba(0, 0, 0, 0.65)`) to slide up from the bottom of the screen.
+    - Set `<Modal animationType="none">`, completely removing the directional sliding of the background window.
+    - Built a dedicated full-screen `Animated.View` backdrop layer (`StyleSheet.absoluteFill`) with Reanimated `backdropOpacity` (`0 <-> 1`) that smoothly fades in and defades uniformly over the whole screen with zero directional motion.
+  - **Sleek Physics-Driven Sheet Animation & Interactive Drag**:
+    - Kept the bottom sheet container animating vertically via Reanimated (`translateY: 500 <-> 0` on open/close with spring/timing physics).
+    - Linked the backdrop dimming factor directly to the downward drag gesture, allowing the background to subtly soften if the user pulls the sheet down, and snap back if released.
+    - Handled dismissal animations gracefully across backdrop taps, close button taps, downward drag/flick gestures, Android back button presses, and parent visibility updates before unmounting.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Elongated Settlement Transfer Arrow Design (`-->`)** 🎨 📱 ⚡ ✅:
   - **Created Sleek Vector Arrow Component**:
     - Created [`src/components/common/ElongatedArrowRight.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/ElongatedArrowRight.tsx) using `react-native-svg` (`Line` and `Polyline`).
