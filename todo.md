@@ -1,5 +1,17 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Dashboard Global Quick Actions Ghost Trigger Buttons Elimination (Web)** 🐛 🎨 🌐 🛡️ ✅:
+  - **Root Cause Identified (Controlled Dialog Trigger Fallback in DOM)**:
+    - In [`src/components/layout/global-quick-actions.tsx`](file:///d:/Projects/SplitIt-Web/src/components/layout/global-quick-actions.tsx), when a user clicks the desktop dashboard quick action button (`(+)`) and selects a transaction action, `selectedGroup` is set, mounting `<AddExpenseDialog>` and `<AddSettlementDialog>`.
+    - Both [`src/components/expenses/add-expense-dialog.tsx`](file:///d:/Projects/SplitIt-Web/src/components/expenses/add-expense-dialog.tsx) and [`src/components/settlements/add-settlement-dialog.tsx`](file:///d:/Projects/SplitIt-Web/src/components/settlements/add-settlement-dialog.tsx) were checking `trigger || defaultButton`, which fell back to rendering full button elements (`Add Expense` and `Record Settlement`) inside `<DialogTrigger asChild>`.
+    - As a result, clicking `(+)` on the dashboard caused the two old trigger buttons (`[ (+) Add Expense ]` and `[ 🤝 Record Settlement ]`) to unexpectedly appear in the DOM right beside the `(+)` button.
+  - **Clean Resolution**:
+    - Updated both `AddExpenseDialog` and `AddSettlementDialog` so that when `controlledOpen !== undefined` (dialog controlled by parent state) or `trigger === null`, `dialogTrigger` evaluates strictly to `null`, completely suppressing any `<DialogTrigger>` DOM injection.
+    - Explicitly passed `trigger={null}` to both embedded dialogs in `GlobalQuickActions`.
+    - Added automated cleanup (`setSelectedGroup(null)`) on `onOpenChange(false)` so dialog dismissal cleanly unmounts the embedded components.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` on Web verified with 0 errors.
+
 - **Split Options Member Input Preservation, Active-Field Auto-Balancing & Multi-Platform Parity** 🐛 🎨 📱 🌐 🛡️ ⚡ ✅:
   - **Preserved Custom Split Inputs on Member Toggle (Mobile)**:
     - Root cause: In [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), `toggleSelectMember` was recalculating equal splits and overwriting `exactInputs` and `percentageInputs` across all participants on every single selection/deselection. Deselected members were overwritten with `'0.00'`, wiping out user customizations.
