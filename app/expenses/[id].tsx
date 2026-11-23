@@ -935,12 +935,16 @@ export default function ExpenseDetailScreen() {
                             ) : ch.type === 'added' ? (
                               <View style={styles.changeActionRow}>
                                 <UserPlus size={10} color={THEME.colors.success} />
-                                <Text style={styles.changeAddedText}>Added {ch.detail}</Text>
+                                <Text style={styles.changeAddedText}>
+                                  {ch.detail ? (ch.detail.startsWith('Added') ? ch.detail : `Added ${ch.detail}`) : 'Added'}
+                                </Text>
                               </View>
                             ) : ch.type === 'removed' ? (
                               <View style={styles.changeActionRow}>
                                 <UserMinus size={10} color={THEME.colors.critical} />
-                                <Text style={styles.changeRemovedText}>Removed {ch.detail}</Text>
+                                <Text style={styles.changeRemovedText}>
+                                  {ch.detail ? (ch.detail.startsWith('Removed') ? ch.detail : `Removed ${ch.detail}`) : 'Removed'}
+                                </Text>
                               </View>
                             ) : (
                               <Text style={styles.changeGeneric}>{ch.from}</Text>

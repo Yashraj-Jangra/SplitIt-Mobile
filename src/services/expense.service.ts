@@ -497,17 +497,54 @@ export const expenseService = {
             const changesList: any[] = [];
 
             for (const ch of rawChanges) {
-              const isComplex = (ch.field === 'Payers' || ch.field === 'Split') && ch.from;
+              if (
+                ch.from === 'previous split' ||
+                ch.to === 'updated split' ||
+                ch.from === 'previous payers' ||
+                ch.to === 'updated payers'
+              ) {
+                continue;
+              }
+
+              const isComplex = (ch.field === 'Payers' || ch.field === 'Split' || ch.field === 'Participants') && ch.from;
               if (isComplex) {
                 const parsed = parseComplexChange(ch.from);
                 for (const p of parsed) {
-                  changesList.push({
-                    field: ch.field,
-                    from: (p as any).from || '',
-                    to: (p as any).to || '',
-                    type: p.type,
-                    detail: (p as any).detail || '',
-                  });
+                  if (p.type === 'changed') {
+                    changesList.push({
+                      field: p.name ? `${p.name} (${ch.field === 'Payers' ? 'Payer' : 'Split'})` : ch.field,
+                      name: p.name || '',
+                      from: p.from || '',
+                      to: p.to || '',
+                      type: 'changed',
+                      detail: `${p.name}'s ${ch.field === 'Payers' ? 'payment' : 'share'}`,
+                    });
+                  } else if (p.type === 'added') {
+                    changesList.push({
+                      field: ch.field === 'Payers' ? 'Payers' : 'Split',
+                      name: p.name || '',
+                      from: '',
+                      to: p.detail || '',
+                      type: 'added',
+                      detail: `${p.name} (${p.detail})`,
+                    });
+                  } else if (p.type === 'removed') {
+                    changesList.push({
+                      field: ch.field === 'Payers' ? 'Payers' : 'Split',
+                      name: p.name || '',
+                      from: p.detail || '',
+                      to: '',
+                      type: 'removed',
+                      detail: `${p.name} (${p.detail})`,
+                    });
+                  } else if (p.type === 'unknown' && p.text) {
+                    changesList.push({
+                      field: ch.field,
+                      from: p.text,
+                      to: '',
+                      type: 'changed',
+                    });
+                  }
                 }
               } else {
                 changesList.push({

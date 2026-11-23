@@ -1,5 +1,15 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Per-Person Expense Update Audit Logs & Split Diff Resolution** 🐛 🌐 📱 ⚡ 🛡️ ✅:
+  - **Issue Resolved**: When an expense amount or split was updated, audit logs previously outputted an uninformative, raw string (`Participants: previous split -> updated split`) without per-person breakdown.
+  - **Core Split & Payer Diff Engine**: Implemented `diffSplitParticipants` and `diffPayers` in `@splitit/core` (`packages/core/src/history.ts`). Computes exact per-person debt adjustments (`changed [Name]'s share from ... to ...`), new participant additions, and removals while strictly omitting unchanged members.
+  - **Mobile Log Ingestion & Filtering**: In `src/services/expense.service.ts`, enhanced `getExpenseDetails` audit log parser to handle `Split`, `Participants`, and `Payers` fields, extract member names into discrete per-person change items, and filter out legacy raw placeholder strings.
+  - **Mobile UI Granular Audit Rows**: In `app/expenses/[id].tsx`, polished change item row presentation to display per-person split labels, clear amount transitions (`₹Old -> ₹New`), and distinct icons for added (`UserPlus`) and removed (`UserMinus`) split members.
+  - **Cross-Platform Parity**: Synchronized core package and backend logging across both Mobile and Web platforms.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
 - **Group Details Tab Transition Height Glitch & Freeze Resolution** 🐛 📱 ⚡ 🎨 🛡️ ✅:
   - **Root Causes Identified**:
     1. **Worklet Cancellation Lockout / Freeze ("and stuck")**: In `handleTabChange`, `finalizeTabChange` was strictly gated behind `if (finished)` on `withTiming(1, ..., callback)`. Rapid tab switching, native pan gestures, or frame drops caused `finished` to be `false` or the completion worklet callback to be dropped by Reanimated. Because `finalizeTabChange` never executed, `transitionState` stayed non-null permanently, locking `slidingStageStyle` to a fixed height with `overflow: 'hidden'` and keeping `pointerEvents="none"` on the tab containers forever.
