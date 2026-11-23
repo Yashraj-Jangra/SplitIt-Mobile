@@ -1,5 +1,13 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Home Page Recent Transactions Heading & View All Activity Visual Alignment** 🎨 📱 🛡️ ✅:
+  - In [`app/(tabs)/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/(tabs)/index.tsx), updated the "Recent Transactions" section header `View all >` button:
+    - Changed the `ChevronRight` icon color from `THEME.colors.primary` to `THEME.colors.textMuted` to perfectly match the adjacent "View all" label.
+  - At the bottom of the ledger list, updated the "View all activity" button:
+    - Changed the text and `ChevronRight` icon from accent color (`currentAccent.primary`) to clean neutral white (`THEME.colors.text`).
+    - Made the button container more compact by tightening vertical padding from 14dp to 10dp and gap from 6dp to 5dp.
+  - Quality gates passed (`tsc --noEmit` and `jest --passWithNoTests`).
+
 - **Calendar Popup Bottom Empty Space Elimination & Action Buttons Spacing Normalization** 🎨 📱 ⚡ 🛡️ ✅:
   - **Issues Resolved**:
     1. **Excessive Empty Space Inside & Below Calendar Popups**: `DatePickerModal` and `DateRangePickerModal` hardcoded arbitrary container heights (`height: 590` and `height: 650`) on `sheetContainerOverride`, stretching the scroll area and leaving 60dp–100dp of empty dead void between the calendar card and action footer. Furthermore, `BottomSheetModal` used `closedPadding = Math.max(insets.bottom, 28) + 16`, inflating resting bottom clearance to 44dp–64dp and causing huge bottom voids below sheets.
