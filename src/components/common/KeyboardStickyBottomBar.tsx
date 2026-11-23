@@ -20,7 +20,7 @@ export interface KeyboardStickyBottomBarProps {
    * If true, this component is nested inside a parent KeyboardAvoidingView.
    * It dynamically collapses bottom padding to eliminate the safe area gap.
    * If false, it manages its own upward translation at 60/120fps via Reanimated.
-   * Default: true.
+   * Default: false.
    */
   insideKeyboardAvoidingView?: boolean;
   /**
@@ -53,7 +53,7 @@ export interface KeyboardStickyBottomBarProps {
 export const KeyboardStickyBottomBar: React.FC<KeyboardStickyBottomBarProps> = ({
   children,
   style,
-  insideKeyboardAvoidingView = true,
+  insideKeyboardAvoidingView = false,
   keyboardPaddingBottom = 8,
   idlePaddingBottom = 8,
   bordered = false,
@@ -65,11 +65,11 @@ export const KeyboardStickyBottomBar: React.FC<KeyboardStickyBottomBarProps> = (
   const isAndroid = Platform.OS === 'android';
 
   const animatedStyle = useAnimatedStyle(() => {
-    // On Android, transparent modals or edge-to-edge can report insets.bottom as 0.
-    // Ensure a baseline navigation bar clearance (28dp) so the action button never sits under the system navigation bar.
-    const closedPadding = isAndroid
-      ? Math.max(insets.bottom, 28) + (insets.bottom > 0 ? idlePaddingBottom : 12)
-      : Math.max(insets.bottom, idlePaddingBottom);
+    // Clean, consistent bottom padding when keyboard is closed.
+    // Respects device safe area navigation bar / gesture bar without artificial bloat.
+    const closedPadding = insets.bottom > 0
+      ? Math.max(insets.bottom, idlePaddingBottom)
+      : Math.max(idlePaddingBottom, isAndroid ? 10 : 8);
 
     if (insideKeyboardAvoidingView) {
       const dynamicPadding = interpolate(

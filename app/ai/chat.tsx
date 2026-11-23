@@ -39,7 +39,8 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { haptics } from '../../src/services/haptics.service';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { THEME } from '../../src/constants/theme';
 import { aiService, BudgetActionProposal } from '../../src/services/ai.service';
 import { QuantumLogo } from '../../src/components/brand/QuantumLogo';
@@ -130,6 +131,11 @@ export default function AiChatModal() {
 
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const animatedScrollContainerStyle = useAnimatedStyle(() => ({
+    marginBottom: -keyboardHeight.value,
+  }));
 
   const scrollToEndThrottled = useCallback(() => {
     scrollViewRef.current?.scrollToEnd({ animated: true });
@@ -373,11 +379,7 @@ export default function AiChatModal() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
-      >
+      <View style={styles.keyboardContainer}>
         {/* ── Flagship Header (Dragger removed, clean elevated branding) ─── */}
         <View style={styles.header}>
           <TouchableOpacity
@@ -435,15 +437,16 @@ export default function AiChatModal() {
         </View>
 
         {/* ── Messages Feed ─────────────────────────────────────────────── */}
-        <ScrollView
-          ref={scrollViewRef}
-          style={styles.messagesScroll}
-          contentContainerStyle={styles.messagesContent}
-          showsVerticalScrollIndicator={false}
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          keyboardShouldPersistTaps="handled"
-          onContentSizeChange={scrollToEndThrottled}
-        >
+        <Animated.View style={[styles.messagesContainer, animatedScrollContainerStyle]}>
+          <ScrollView
+            ref={scrollViewRef}
+            style={styles.messagesScroll}
+            contentContainerStyle={styles.messagesContent}
+            showsVerticalScrollIndicator={false}
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={scrollToEndThrottled}
+          >
           {/* Welcome State: Full Flagship Hero Starter Cards Grid */}
           {messages.length <= 1 && (
             <View style={styles.welcomeHeroContainer}>
@@ -645,10 +648,11 @@ export default function AiChatModal() {
               </View>
             )}
           </ScrollView>
+        </Animated.View>
 
           {/* ── Input Bar Capsule / Session Limit Card ────────────────────── */}
           <KeyboardStickyBottomBar
-            insideKeyboardAvoidingView
+            insideKeyboardAvoidingView={false}
             bordered
             idlePaddingBottom={8}
             keyboardPaddingBottom={8}
@@ -805,7 +809,7 @@ export default function AiChatModal() {
           </View>
         </TouchableOpacity>
       </Modal>
-      </KeyboardAvoidingView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -957,6 +961,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.background,
   },
   innerContentWrapper: {
+    flex: 1,
+  },
+  messagesContainer: {
     flex: 1,
   },
   messagesScroll: {

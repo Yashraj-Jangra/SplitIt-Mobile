@@ -1297,7 +1297,7 @@ export default function NewExpenseModal() {
           insideKeyboardAvoidingView={false}
           style={styles.bottomBar}
           keyboardPaddingBottom={8}
-          idlePaddingBottom={Platform.OS === 'ios' ? 14 : 12}
+          idlePaddingBottom={8}
         >
           {isEditMode && !hasChanges && (
             <View style={styles.unchangedPillWrap}>

@@ -12,7 +12,8 @@ import {
   Platform,
 } from 'react-native';
 import { QuantumSpinner } from '../../src/components/brand/QuantumLogo';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
 import { useSafeBack } from '../../src/hooks/useSafeBack';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -45,6 +46,10 @@ import { useAppTheme } from '../../src/contexts/theme.context';
 export default function SettlementDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const animatedScrollContainerStyle = useAnimatedStyle(() => ({
+    marginBottom: -keyboardHeight.value,
+  }));
   const { requireOnline } = useNetwork();
   const { user } = useAuth();
   const { currencySymbol } = useCurrency();
@@ -309,11 +314,8 @@ export default function SettlementDetailScreen() {
       </View>
 
       {/* ── 2. SCROLLABLE CONTENT BODY ── */}
-      <KeyboardAvoidingView
-        style={styles.flexOne}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
-      >
+      <View style={styles.flexOne}>
+        <Animated.View style={[{ flex: 1 }, animatedScrollContainerStyle]}>
         <ScrollView
           ref={scrollViewRef}
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 + insets.bottom }]}
@@ -553,10 +555,11 @@ export default function SettlementDetailScreen() {
             </View>
           </View>
         </ScrollView>
+        </Animated.View>
 
         {/* Bottom Docked Comment Bar */}
         <KeyboardStickyBottomBar
-          insideKeyboardAvoidingView
+          insideKeyboardAvoidingView={false}
           bordered
           idlePaddingBottom={8}
           keyboardPaddingBottom={8}
@@ -590,7 +593,7 @@ export default function SettlementDetailScreen() {
             </TouchableOpacity>
           </View>
         </KeyboardStickyBottomBar>
-      </KeyboardAvoidingView>
+      </View>
 
       <EditSettlementModal
         visible={showEditModal}

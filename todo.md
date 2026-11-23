@@ -1,5 +1,20 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Chat & Comment Inputs Keyboard Docking & Bottom Spacing Normalization** 🐛 📱 ⚡ ⌨️ 🎨 🛡️ ✅:
+  - **Root Cause Identified (Conflicting KeyboardAvoidingView & Inflated Padding on Android)**:
+    - In [`app/ai/chat.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/chat.tsx), [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx), [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), and [`app/support/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/[id].tsx), layouts were wrapped in `<KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>` while nesting `<KeyboardStickyBottomBar insideKeyboardAvoidingView>`.
+    - On Android, `behavior={undefined}` applied zero translation, while `KeyboardStickyBottomBar` skipped its `transform: [{ translateY }]` worklet because `insideKeyboardAvoidingView` defaulted to `true`. Consequently, AI chat, expense detail comments, settlement comments, and support reply bars stayed completely buried under the Android software keyboard.
+    - Furthermore, `closedPadding` in [`src/components/common/KeyboardStickyBottomBar.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/KeyboardStickyBottomBar.tsx) used `Math.max(insets.bottom, 28) + (insets.bottom > 0 ? idlePaddingBottom : 12)`, which inflated the idle resting space to 36dp–56dp on Android, making inputs awkwardly hover high above the bottom edge.
+  - **Standardized Direct Reanimated Docking & Snug Spacing**:
+    - In `KeyboardStickyBottomBar.tsx`, changed default `insideKeyboardAvoidingView` to `false`, activating hardware-accelerated 60/120fps Reanimated translation natively across both iOS and Android.
+    - Normalized `closedPadding` to `insets.bottom > 0 ? Math.max(insets.bottom, idlePaddingBottom) : Math.max(idlePaddingBottom, isAndroid ? 10 : 8)`. This eliminates dead space and snuggly positions docked inputs 10dp above the gesture navigation pill on Android without high floating voids.
+    - Synchronized docked clearance above the deployed software keyboard across all screens: `offset = (closedPadding - keyboardPaddingBottom) * progress.value` consistently guarantees exactly `keyboardPaddingBottom: 8dp` clearance above the keyboard.
+    - Replaced redundant `<KeyboardAvoidingView>` wrappers with `<View>` in `app/ai/chat.tsx`, `app/expenses/[id].tsx`, `app/settlements/[id].tsx`, and `app/support/[id].tsx`.
+    - Wrapped message/activity scroll bodies in `<Animated.View style={[{ flex: 1 }, animatedScrollContainerStyle]}>` with `marginBottom: -keyboardHeight.value`, dynamically shrinking scroll view heights in lockstep with the keyboard so the latest messages and comment histories are completely visible above the floating docked bar.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors across entire project.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
 - **Dashboard Global Quick Actions Ghost Trigger Buttons Elimination (Web)** 🐛 🎨 🌐 🛡️ ✅:
   - **Root Cause Identified (Controlled Dialog Trigger Fallback in DOM)**:
     - In [`src/components/layout/global-quick-actions.tsx`](file:///d:/Projects/SplitIt-Web/src/components/layout/global-quick-actions.tsx), when a user clicks the desktop dashboard quick action button (`(+)`) and selects a transaction action, `selectedGroup` is set, mounting `<AddExpenseDialog>` and `<AddSettlementDialog>`.

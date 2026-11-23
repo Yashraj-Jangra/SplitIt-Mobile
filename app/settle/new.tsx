@@ -782,7 +782,7 @@ export default function SettleUpModal() {
           insideKeyboardAvoidingView={false}
           style={styles.bottomDock}
           keyboardPaddingBottom={8}
-          idlePaddingBottom={Platform.OS === 'ios' ? 14 : 12}
+          idlePaddingBottom={8}
         >
           {/* UPI App Checkbox Row */}
           <TouchableOpacity

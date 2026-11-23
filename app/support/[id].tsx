@@ -14,7 +14,8 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { QuantumSpinner } from '../../src/components/brand/QuantumLogo';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
 import {
   ArrowLeft,
@@ -45,6 +46,10 @@ import { haptics } from '../../src/services/haptics.service';
 export default function TicketThreadScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const animatedScrollContainerStyle = useAnimatedStyle(() => ({
+    marginBottom: -keyboardHeight.value,
+  }));
   const { currentAccent } = useAppTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
 
@@ -233,11 +238,7 @@ export default function TicketThreadScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
-      >
+      <View style={styles.keyboardContainer}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -284,6 +285,7 @@ export default function TicketThreadScreen() {
         </TouchableOpacity>
       </View>
 
+      <Animated.View style={[{ flex: 1 }, animatedScrollContainerStyle]}>
       <ScrollView
         ref={scrollViewRef}
         style={styles.scrollFlex}
@@ -414,11 +416,12 @@ export default function TicketThreadScreen() {
             </View>
           )}
         </ScrollView>
+        </Animated.View>
 
         {/* Reply Input Bar (Visible when active) */}
         {!isResolved ? (
           <KeyboardStickyBottomBar
-            insideKeyboardAvoidingView
+            insideKeyboardAvoidingView={false}
             bordered
             idlePaddingBottom={8}
             keyboardPaddingBottom={8}
@@ -460,7 +463,7 @@ export default function TicketThreadScreen() {
             </TouchableOpacity>
           </KeyboardStickyBottomBar>
         ) : null}
-      </KeyboardAvoidingView>
+      </View>
     </SafeAreaView>
   );
 }
