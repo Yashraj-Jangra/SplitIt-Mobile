@@ -1,5 +1,10 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Settlement Info Divless Transfer Arrow Refactor** 🎨 📱 ⚡ 🛡️ ✅:
+  - In [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), removed the background pill box (`styles.bigArrowContainer` with `backgroundColor`, `borderWidth`, `borderColor`, and `borderRadius: 19`) enclosing the elongated center transfer arrow (`-->`).
+  - Switched to an open, editorial, divless wrapper (`styles.centerArrowWrap`) with transparent layout and aligned `styles.arrowSpacer` to 38px, eliminating nested box clutter while preserving avatar and names row symmetry.
+  - Quality gates passed: `npx tsc --noEmit` and `npx jest --passWithNoTests` verified with 0 errors.
+
 - **Settlement Add & Edit Screen Unification with Date Picker, Notes & Web Ecosystem Parity** ✨ 📱 ⚡ 🎨 🛡️ ✅:
   - **Screen Unification & Separate Modal Removal**:
     - Removed the old separate popup modal [`src/components/settlements/EditSettlementModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/settlements/EditSettlementModal.tsx) via `git rm`.

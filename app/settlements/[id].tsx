@@ -361,16 +361,8 @@ export default function SettlementDetailScreen() {
                   </View>
                 </View>
 
-                {/* Big Sleek Center Arrow (Locked to vertical & horizontal center of avatars) */}
-                <View
-                  style={[
-                    styles.bigArrowContainer,
-                    {
-                      backgroundColor: currentAccent.primaryMuted,
-                      borderColor: currentAccent.borderFocus,
-                    },
-                  ]}
-                >
+                {/* Center Transfer Arrow (Divless) */}
+                <View style={styles.centerArrowWrap}>
                   <ElongatedArrowRight width={38} height={18} color={currentAccent.primary} strokeWidth={2.4} />
                 </View>
 
@@ -702,16 +694,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: THEME.colors.text,
   },
-  bigArrowContainer: {
-    width: 58,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.25)',
+  centerArrowWrap: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginHorizontal: 10,
+    marginHorizontal: 12,
   },
   transferNamesRow: {
     flexDirection: 'row',
@@ -727,7 +713,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   arrowSpacer: {
-    width: 44,
+    width: 38,
     marginHorizontal: 12,
   },
   partyNameWrap: {
