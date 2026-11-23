@@ -20,7 +20,6 @@ import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import {
   ArrowLeft,
   Trash2,
-  ArrowRight,
   Send,
   Plus,
   MessageSquare,
@@ -30,6 +29,7 @@ import {
   Wallet,
   ShieldCheck,
 } from 'lucide-react-native';
+import { ElongatedArrowRight } from '../../src/components/common/ElongatedArrowRight';
 import { THEME } from '../../src/constants/theme';
 import { settlementService, SettlementDetailModel } from '../../src/services/settlement.service';
 import { EditSettlementModal } from '../../src/components/settlements/EditSettlementModal';
@@ -353,8 +353,16 @@ export default function SettlementDetailScreen() {
                 </View>
 
                 {/* Big Sleek Center Arrow (Locked to vertical & horizontal center of avatars) */}
-                <View style={styles.bigArrowContainer}>
-                  <ArrowRight size={24} color={THEME.colors.palette.emerald} strokeWidth={2.4} />
+                <View
+                  style={[
+                    styles.bigArrowContainer,
+                    {
+                      backgroundColor: currentAccent.primaryMuted,
+                      borderColor: currentAccent.borderFocus,
+                    },
+                  ]}
+                >
+                  <ElongatedArrowRight width={38} height={18} color={currentAccent.primary} strokeWidth={2.4} />
                 </View>
 
                 {/* Receiver Avatar (Right) */}
@@ -695,15 +703,15 @@ const styles = StyleSheet.create({
     color: THEME.colors.text,
   },
   bigArrowContainer: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 58,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: 'rgba(16, 185, 129, 0.1)',
     borderWidth: 1,
     borderColor: 'rgba(16, 185, 129, 0.25)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginHorizontal: 12,
+    marginHorizontal: 10,
   },
   transferNamesRow: {
     flexDirection: 'row',

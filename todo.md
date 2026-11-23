@@ -1,5 +1,16 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Elongated Settlement Transfer Arrow Design (`-->`)** 🎨 📱 ⚡ ✅:
+  - **Created Sleek Vector Arrow Component**:
+    - Created [`src/components/common/ElongatedArrowRight.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/ElongatedArrowRight.tsx) using `react-native-svg` (`Line` and `Polyline`).
+    - Extended the stem line from a stubby square 1:1 box (`->`) to a sleek, elongated horizontal transfer vector (`-->`) with a crisp 45° arrowhead without increasing vertical height (`width: 38-40`, `height: 18`).
+  - **Applied Dynamic Theme Accenting**:
+    - In [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), replaced Lucide's 22x22 `ArrowRight` with `<ElongatedArrowRight width={40} height={18} color={currentAccent.primary} />`.
+    - In [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), upgraded `bigArrowContainer` to an elongated pill capsule (`width: 58, height: 38, borderRadius: 19`) dynamic with `currentAccent.primaryMuted` background, `currentAccent.borderFocus` border, and `<ElongatedArrowRight width={38} height={18} color={currentAccent.primary} />`.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Add/Edit Expense Save Button & Participant Section Root Cause Resolution** 🐛 🎨 📱 🛡️ ⚡ ⌨️ ✅:
   - **Root Cause 1: Android `adjustResize` Double-Offset Squashing Resolved**:
     - Discovered that combining `android:windowSoftInputMode="adjustResize"` with `KeyboardAvoidingView behavior="padding"` added double the keyboard height (~600px total reduction), crushing `KeyboardAwareScrollView`'s usable height to near zero and pushing `KeyboardStickyBottomBar` (containing the primary save button) completely off-screen on Android.

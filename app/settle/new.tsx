@@ -18,7 +18,6 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   X,
-  ArrowRight,
   ArrowLeftRight,
   Check,
   QrCode,
@@ -28,6 +27,7 @@ import {
   Star,
   User,
 } from 'lucide-react-native';
+import { ElongatedArrowRight } from '../../src/components/common/ElongatedArrowRight';
 import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { THEME } from '../../src/constants/theme';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
@@ -666,7 +666,7 @@ export default function SettleUpModal() {
 
                 {/* Center Arrows: Main Arrow -> (Bigger, on top) & Double-Arrow Swap (Smaller, below) */}
                 <View style={styles.centerArrowsWrap}>
-                  <ArrowRight size={22} color={THEME.colors.primary} strokeWidth={2.4} />
+                  <ElongatedArrowRight width={40} height={18} color={currentAccent.primary} strokeWidth={2.4} />
 
                   <TouchableOpacity
                     style={styles.swapButtonSmall}
