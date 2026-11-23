@@ -267,16 +267,8 @@ export default function AiReceiptScannerScreen() {
               accessibilityRole="button"
               accessibilityLabel="Take receipt photo with camera"
             >
-              <View
-                style={[
-                  styles.optionIconNode,
-                  {
-                    backgroundColor: currentAccent.primaryMuted,
-                    borderColor: currentAccent.borderFocus,
-                  },
-                ]}
-              >
-                <Camera size={20} color={currentAccent.primary} />
+              <View style={styles.optionIconNode}>
+                <Camera size={20} color={THEME.colors.text} />
               </View>
               <View style={styles.optionTextCol}>
                 <Text style={styles.optionTitle}>Take Photo</Text>

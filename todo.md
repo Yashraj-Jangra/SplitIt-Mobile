@@ -1,5 +1,10 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Scan Receipt Option Popup Icon Consistency** 🎨 📱 🛡️ ✅:
+  - In [`app/ai/scanner.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/scanner.tsx), harmonized the "Take Photo" and "Choose from Gallery" option icons.
+  - Removed accent-tinted override on "Take Photo" icon node container (`backgroundColor: currentAccent.primaryMuted`, `borderColor: currentAccent.borderFocus`) and changed icon color from `currentAccent.primary` to `THEME.colors.text` (white), matching "Choose from Gallery".
+  - Quality gates passed (`tsc --noEmit` and `jest --passWithNoTests`).
+
 - **Group Details Tab Swipe Scrolling, List Cutting & Overscroll Resolution** 🐛 📱 ⚡ 🎨 🛡️ ✅:
   - **Issues Resolved**:
     1. **List Clipping / Cutting**: When switching or swiping between tabs, the sliding stage used an absolute positioning layout inside an artificial container whose height was governed by `stageHeight` with `overflow: 'hidden'`. If target tab height was stale, unmeasured, or measured on a loading skeleton, `stageHeight` locked the container to a small height, and `overflow: 'hidden'` physically severed and hid the rest of the list.
