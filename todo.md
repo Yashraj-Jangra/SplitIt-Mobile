@@ -1,5 +1,17 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Split Options & Payer Selector Currency Preferences Rule Enforcement & Dollar Artifact Elimination** 🐛 🎨 📱 🛡️ ✅:
+  - **Root Cause Identified (Accidental Literal `$` in JSX Interpolations)**:
+    - In [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), expressions like `= {currencySymbol}${liveEqualPrice.toFixed(2)}` and `{currencySymbol}${exactSum.toFixed(2)} of {currencySymbol}${totalAmount.toFixed(2)}` mistakenly placed a literal `$` after `{currencySymbol}` in JSX.
+    - Even with INR selected as the preferred default currency (`₹`), the literal `$` rendered directly in the UI as `₹$50.00`, `₹$50.00/person`, and `₹$250.00 of ₹$500.00`.
+    - A matching instance was discovered in [`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx) on `Total: {currencySymbol}${totalAmount.toFixed(2)}`.
+  - **Standardized Currency Formatting with `formatCurrency()`**:
+    - Replaced all manual string interpolations with `formatCurrency(amount, { decimals: 2 })` from `useCurrency()` across [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) and [`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx).
+    - All sublines, equal share tags, bottom balance statistics, per-person rates, per-share rates, and validation error messages now strictly follow the user's currency preference (INR default `₹` or custom selection) with Indian numbering grouping and consistent 2-decimal formatting.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Add Expense & Settle Up Primary Button Keyboard Docking Architecture Fix** 🐛 📱 ⚡ ⌨️ 🛡️ ✅:
   - **Root Cause Identified (Double Abstraction & Disabled Reanimated Translation)**:
     - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx) and [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), both screens were wrapping their layouts in `KeyboardAvoidingView` with `insideKeyboardAvoidingView={true}` on `KeyboardStickyBottomBar`.

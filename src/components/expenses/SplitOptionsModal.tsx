@@ -99,7 +99,7 @@ export function SplitOptionsModal({
   participants: initialParticipants,
   onConfirm,
 }: SplitOptionsModalProps) {
-  const { currencySymbol } = useCurrency();
+  const { currencySymbol, formatCurrency } = useCurrency();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const horizontalScrollRef = useRef<ScrollViewInstance>(null);
@@ -473,7 +473,7 @@ export function SplitOptionsModal({
       if (validation.field === 'participants') {
         if (validation.kind === 'amounts') {
           setErrorMessage(
-            `Total allocated (${currencySymbol}${validation.totalOwed.toFixed(2)}) must equal ${currencySymbol}${validation.totalAmount.toFixed(2)}.`
+            `Total allocated (${formatCurrency(validation.totalOwed, { decimals: 2 })}) must equal ${formatCurrency(validation.totalAmount, { decimals: 2 })}.`
           );
         } else if (validation.kind === 'percentage') {
           setErrorMessage(
@@ -687,7 +687,7 @@ export function SplitOptionsModal({
                             {isSelected ? (
                               mode.type === 'equally' ? (
                                 <Text style={styles.memberSublineHighlight}>
-                                  = {currencySymbol}${liveEqualPrice.toFixed(2)} ({liveEqualPct.toFixed(2)}%)
+                                  = {formatCurrency(liveEqualPrice, { decimals: 2 })} ({liveEqualPct.toFixed(2)}%)
                                 </Text>
                               ) : mode.type === 'unequally' ? (
                                 <Text style={styles.memberSubline}>
@@ -695,11 +695,11 @@ export function SplitOptionsModal({
                                 </Text>
                               ) : mode.type === 'by_percentage' ? (
                                 <Text style={styles.memberSublineHighlight}>
-                                  = {currencySymbol}${livePctPrice.toFixed(2)}
+                                  = {formatCurrency(livePctPrice, { decimals: 2 })}
                                 </Text>
                               ) : mode.type === 'by_shares' ? (
                                 <Text style={styles.memberSublineHighlight}>
-                                  = {currencySymbol}${liveSharePrice.toFixed(2)} ({liveSharePct.toFixed(2)}%)
+                                  = {formatCurrency(liveSharePrice, { decimals: 2 })} ({liveSharePct.toFixed(2)}%)
                                 </Text>
                               ) : null
                             ) : (
@@ -711,9 +711,9 @@ export function SplitOptionsModal({
                           {mode.type === 'equally' ? (
                             <View style={styles.equalRightStatus}>
                               {isSelected ? (
-                                <Text style={styles.equalShareText}>{currencySymbol}{liveEqualPrice.toFixed(2)}</Text>
+                                <Text style={styles.equalShareText}>{formatCurrency(liveEqualPrice, { decimals: 2 })}</Text>
                               ) : (
-                                <Text style={styles.equalShareTextMuted}>{currencySymbol}0.00</Text>
+                                <Text style={styles.equalShareTextMuted}>{formatCurrency(0, { decimals: 2 })}</Text>
                               )}
                             </View>
                           ) : (
@@ -868,7 +868,7 @@ export function SplitOptionsModal({
                 {splitType === 'equally' ? (
                   <>
                     <Text style={styles.bottomMainStat}>
-                      {currencySymbol}${(selectedCount > 0 ? totalAmount / selectedCount : 0).toFixed(2)}/person
+                      {formatCurrency(selectedCount > 0 ? totalAmount / selectedCount : 0, { decimals: 2 })}/person
                     </Text>
                     <Text style={[styles.bottomSubStat, styles.textMint]}>
                       {selectedCount} of {items.length} people included
@@ -877,7 +877,7 @@ export function SplitOptionsModal({
                 ) : splitType === 'unequally' ? (
                   <>
                     <Text style={styles.bottomMainStat}>
-                      {currencySymbol}${exactSum.toFixed(2)} of {currencySymbol}${totalAmount.toFixed(2)}
+                      {formatCurrency(exactSum, { decimals: 2 })} of {formatCurrency(totalAmount, { decimals: 2 })}
                     </Text>
                     {isModeBalanced ? (
                       <Text style={[styles.bottomSubStat, styles.textMint]}>
@@ -887,8 +887,8 @@ export function SplitOptionsModal({
                       <TouchableOpacity onPress={handleAutoBalanceExact} activeOpacity={0.7}>
                         <Text style={[styles.bottomSubStat, styles.textWarning]}>
                           {exactRemaining > 0
-                            ? `${currencySymbol}${exactRemaining.toFixed(2)} left · Tap to balance`
-                            : `${currencySymbol}${Math.abs(exactRemaining).toFixed(2)} over · Tap to balance`}
+                            ? `${formatCurrency(exactRemaining, { decimals: 2 })} left · Tap to balance`
+                            : `${formatCurrency(Math.abs(exactRemaining), { decimals: 2 })} over · Tap to balance`}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -916,7 +916,7 @@ export function SplitOptionsModal({
                       {totalShares} total {totalShares === 1 ? 'share' : 'shares'}
                     </Text>
                     <Text style={[styles.bottomSubStat, styles.textMint]}>
-                      {currencySymbol}${(totalShares > 0 ? totalAmount / totalShares : 0).toFixed(2)}/share
+                      {formatCurrency(totalShares > 0 ? totalAmount / totalShares : 0, { decimals: 2 })}/share
                     </Text>
                   </>
                 )}

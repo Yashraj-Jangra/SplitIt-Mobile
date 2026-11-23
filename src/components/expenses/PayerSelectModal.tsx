@@ -71,7 +71,7 @@ export function PayerSelectModal({
   initialMultiPayers = [],
   onConfirm,
 }: PayerSelectModalProps) {
-  const { currencySymbol } = useCurrency();
+  const { currencySymbol, formatCurrency } = useCurrency();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const horizontalScrollRef = useRef<ScrollViewInstance>(null);
@@ -294,9 +294,9 @@ export function PayerSelectModal({
     if (!isBalanced) {
       haptics.error();
       if (remaining > 0) {
-        setErrorMessage(`${currencySymbol}${remaining.toFixed(2)} left to allocate.`);
+        setErrorMessage(`${formatCurrency(remaining, { decimals: 2 })} left to allocate.`);
       } else {
-        setErrorMessage(`${currencySymbol}${Math.abs(remaining).toFixed(2)} over total expense amount.`);
+        setErrorMessage(`${formatCurrency(Math.abs(remaining), { decimals: 2 })} over total expense amount.`);
       }
       return;
     }
@@ -428,7 +428,7 @@ export function PayerSelectModal({
                           {isCurrentUser ? ' (You)' : ''}
                         </Text>
                         <Text style={styles.memberSubline}>
-                          {isSelected ? `Paid full ${currencySymbol}${totalAmount.toFixed(2)}` : 'Tap to select'}
+                          {isSelected ? `Paid full ${formatCurrency(totalAmount, { decimals: 2 })}` : 'Tap to select'}
                         </Text>
                       </View>
 
@@ -458,7 +458,7 @@ export function PayerSelectModal({
 
                 <View style={styles.multiHelperRight}>
                   <Text style={styles.totalRequiredText}>
-                    Total: {currencySymbol}${totalAmount.toFixed(2)}
+                    Total: {formatCurrency(totalAmount, { decimals: 2 })}
                   </Text>
 
                   {/* All [✓] Quick Toggle for Payers */}
@@ -623,7 +623,7 @@ export function PayerSelectModal({
               <View style={styles.bottomStatRow}>
                 <View>
                   <Text style={styles.bottomMainStat}>
-                    {currencySymbol}{sumOfPaid.toFixed(2)} of {currencySymbol}{totalAmount.toFixed(2)}
+                    {formatCurrency(sumOfPaid, { decimals: 2 })} of {formatCurrency(totalAmount, { decimals: 2 })}
                   </Text>
                   {isBalanced ? (
                     <Text style={[styles.bottomSubStat, styles.textMint]}>
@@ -633,8 +633,8 @@ export function PayerSelectModal({
                     <TouchableOpacity onPress={handleAutoBalancePayer} activeOpacity={0.7}>
                       <Text style={[styles.bottomSubStat, styles.textWarning]}>
                         {remaining > 0
-                          ? `${currencySymbol}${remaining.toFixed(2)} left · Tap to balance`
-                          : `${currencySymbol}${Math.abs(remaining).toFixed(2)} over · Tap to balance`}
+                          ? `${formatCurrency(remaining, { decimals: 2 })} left · Tap to balance`
+                          : `${formatCurrency(Math.abs(remaining), { decimals: 2 })} over · Tap to balance`}
                       </Text>
                     </TouchableOpacity>
                   )}
