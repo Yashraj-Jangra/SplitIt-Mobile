@@ -1,5 +1,16 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Settlement VPA Disabled States & Lock Icon Purge** 🩹 🎨 📱 🛡️ ✅:
+  - **Replaced Lock Icons with Authentic Disabled UI**:
+    - In [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), purged `Lock` icons from the QR code header button and UPI settlement option checkbox.
+    - Updated the header QR action button to always render `<QrCode size={18} />`, styled with dimmed disabled opacity (`styles.headerActionBtnLocked`) when no VPA is configured instead of displaying a lock logo.
+    - Updated the UPI app option checkbox box to remain the same consistent checkbox shape without injecting a lock logo when disabled.
+  - **Zero Mock Data Fallback Cleanup**:
+    - In [`app/groups/[id]/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/groups/[id]/index.tsx), eliminated hardcoded fallback `'rohit@okhdfc'`, honestly passing `toMember?.upiId || ''` so unconfigured members correctly trigger the disabled state.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` passed with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Calendar Modal Height Stability & Bottom Action Button Visibility** 🩹 🎨 📱 🛡️ ⚡ ✅:
   - **Fixed Calendar Height Jumps & Month Grid Variation**:
     - In [`src/components/common/DatePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DatePickerModal.tsx) and [`src/components/common/DateRangePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DateRangePickerModal.tsx), eliminated dynamic 4/5/6 row height jumps by always padding leading/trailing adjacent days to exactly 42 cells (6 rows $\times$ 7 days).

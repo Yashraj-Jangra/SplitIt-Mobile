@@ -21,7 +21,6 @@ import {
   ArrowRight,
   ArrowLeftRight,
   Check,
-  Lock,
   QrCode,
   ShieldCheck,
   ChevronDown,
@@ -47,6 +46,7 @@ import { haptics } from '../../src/services/haptics.service';
 import { PrimaryActionButton } from '@/components/common/PrimaryActionButton';
 import { BottomSheetModal } from '../../src/components/common/BottomSheetModal';
 import { useCurrency } from '../../src/contexts/currency.context';
+import { useAppTheme } from '../../src/contexts/theme.context';
 
 /**
  * Sanitizes settlement numeric input with strict max .2f limit.
@@ -95,6 +95,7 @@ export default function SettleUpModal() {
   const insets = useSafeAreaInsets();
   const { requireOnline } = useNetwork();
   const { user } = useAuth();
+  const { currentAccent } = useAppTheme();
   const { currencySymbol } = useCurrency();
   const currentUserId = user?.id || '';
   const currentUserName = user?.name || 'You';
@@ -579,18 +580,17 @@ export default function SettleUpModal() {
           </TouchableOpacity>
         </View>
 
-        {/* QR Code Trigger with Edge Cases Handling */}
+        {/* QR Code Trigger with Edge Cases Handling (Dimmed when VPA not available, no lock icon) */}
         <TouchableOpacity
           onPress={handleQrPress}
           style={[styles.headerActionBtn, isQrLocked && styles.headerActionBtnLocked]}
           accessibilityRole="button"
           accessibilityLabel={isQrLocked ? 'QR Code Unavailable' : 'Display QR Code'}
         >
-          {isQrLocked ? (
-            <Lock size={15} color={THEME.colors.textMuted} />
-          ) : (
-            <QrCode size={18} color={THEME.colors.primary} />
-          )}
+          <QrCode
+            size={18}
+            color={isQrLocked ? THEME.colors.textMuted : currentAccent.primary}
+          />
         </TouchableOpacity>
       </View>
 
@@ -808,11 +808,9 @@ export default function SettleUpModal() {
                   isUpiLocked && styles.checkboxBoxLocked,
                 ]}
               >
-                {effectivePayViaUpi ? (
+                {effectivePayViaUpi && (
                   <Check size={11} color={THEME.colors.primaryForeground} strokeWidth={3} />
-                ) : isUpiLocked ? (
-                  <Lock size={10} color={THEME.colors.textMuted} />
-                ) : null}
+                )}
               </View>
 
               <View style={styles.upiTextCol}>

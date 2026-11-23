@@ -1103,7 +1103,7 @@ export default function GroupDetailScreen() {
                                 creditorId: debt.toUserId,
                                 creditorName: toDisplayName,
                                 amount: debt.amount.toString(),
-                                upiId: toMember?.upiId || 'rohit@okhdfc',
+                                upiId: toMember?.upiId || '',
                               },
                             });
                           }}
