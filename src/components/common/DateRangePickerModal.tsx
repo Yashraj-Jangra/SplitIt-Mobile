@@ -251,10 +251,10 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
       });
     }
 
-    // Leading days from next month
-    const remainder = cells.length % 7;
-    if (remainder > 0) {
-      const daysToAdd = 7 - remainder;
+    // Leading days from next month to ALWAYS complete exactly 42 cells (6 rows * 7 days)
+    const totalCellsNeeded = 42;
+    if (cells.length < totalCellsNeeded) {
+      const daysToAdd = totalCellsNeeded - cells.length;
       for (let nextDay = 1; nextDay <= daysToAdd; nextDay++) {
         const nMonth = viewingMonth === 11 ? 0 : viewingMonth + 1;
         const nYear = viewingMonth === 11 ? viewingYear + 1 : viewingYear;
@@ -312,7 +312,9 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
       onClose={onClose}
       title={title}
       subtitle={modalSubtitle}
-      maxHeight="92%"
+      maxHeight="94%"
+      containerStyle={styles.sheetContainerOverride}
+      bodyStyle={styles.sheetBodyOverride}
     >
       <View style={styles.modalWrapper}>
         {/* Scrollable Body: Fits all viewports without button truncation */}
@@ -721,13 +723,20 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
 };
 
 const styles = StyleSheet.create({
+  sheetContainerOverride: {
+    height: 650,
+    maxHeight: '94%',
+  },
+  sheetBodyOverride: {
+    flex: 1,
+  },
   modalWrapper: {
-    maxHeight: '100%',
-    flexShrink: 1,
+    flex: 1,
     flexDirection: 'column',
+    justifyContent: 'space-between',
   },
   scrollArea: {
-    flexShrink: 1,
+    flex: 1,
   },
   scrollContent: {
     paddingBottom: 8,
@@ -853,6 +862,7 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.hairline,
     paddingVertical: 10,
     paddingHorizontal: 6,
+    height: 312,
   },
   navHeader: {
     flexDirection: 'row',

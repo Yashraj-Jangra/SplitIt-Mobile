@@ -1,5 +1,21 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Calendar Modal Height Stability & Bottom Action Button Visibility** 🩹 🎨 📱 🛡️ ⚡ ✅:
+  - **Fixed Calendar Height Jumps & Month Grid Variation**:
+    - In [`src/components/common/DatePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DatePickerModal.tsx) and [`src/components/common/DateRangePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DateRangePickerModal.tsx), eliminated dynamic 4/5/6 row height jumps by always padding leading/trailing adjacent days to exactly 42 cells (6 rows $\times$ 7 days).
+    - Set fixed height on `calendarCard` (`height: 344` in DatePickerModal, `height: 312` in DateRangePickerModal), ensuring the calendar card never expands, shrinks, or jitters when navigating between months.
+  - **100% Permanently Visible Bottom Action Buttons**:
+    - Docked the action footer (`dockedFooter` with "Cancel" & "Set Date") at the bottom of `modalWrapper`, separated from the calendar scroll area.
+    - Added `bodyStyle` prop to [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx), allowing `bodyContent` to expand cleanly (`flex: 1`).
+    - Configured `containerStyle={{ height: 590, maxHeight: '94%' }}` on `DatePickerModal` (and `height: 650, maxHeight: '94%'` on `DateRangePickerModal`), establishing a stable, generous overall popup height.
+    - Buttons are permanently visible above the Android navigation bar insets and never clipped or pushed out of view.
+  - **Symmetrical Navigation Header & Zero-Shift Layout**:
+    - Rebalanced `navHeader` in `DatePickerModal.tsx` to a symmetrical 3-column layout (Previous Arrow 34px, Centered Month/Year Title `flex: 1`, Next Arrow 34px).
+    - Moved the dynamic "Today" jump button to `headerRight` in `BottomSheetModal`'s top header bar, so moving between the current month and past/future months never shifts the calendar title horizontally.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` passed with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Universal Keyboard Gap Normalization & Modal Navigation Bar Inset System** ⌨️ 🎨 ⚡ 📱 🛡️ 🩹 ✅:
   - **Eliminated Excessive Button-to-Keyboard Gaps Across Screens**:
     - Removed incorrect `keyboardVerticalOffset={insets.top + 12}` (~60px artificial dead space) in [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx) and [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx).

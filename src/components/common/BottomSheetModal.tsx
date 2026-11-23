@@ -33,6 +33,7 @@ export interface BottomSheetModalProps {
   subtitle?: string;
   maxHeight?: DimensionValue;
   containerStyle?: StyleProp<ViewStyle>;
+  bodyStyle?: StyleProp<ViewStyle>;
   headerRight?: React.ReactNode;
   showHandle?: boolean;
   showCloseButton?: boolean;
@@ -47,6 +48,7 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
   subtitle,
   maxHeight = '82%',
   containerStyle,
+  bodyStyle,
   headerRight,
   showHandle = true,
   showCloseButton = true,
@@ -224,7 +226,7 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
           )}
 
             {/* Sheet Body Content */}
-            <View style={styles.bodyContent}>{children}</View>
+            <View style={[styles.bodyContent, bodyStyle]}>{children}</View>
           </Animated.View>
         </KeyboardAvoidingView>
       </View>

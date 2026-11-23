@@ -195,10 +195,10 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
       });
     }
 
-    // 3. Leading days of next month to complete the row
-    const remainder = cells.length % 7;
-    if (remainder > 0) {
-      const daysToAdd = 7 - remainder;
+    // 3. Leading days of next month to ALWAYS complete exactly 42 cells (6 rows * 7 days)
+    const totalCellsNeeded = 42;
+    if (cells.length < totalCellsNeeded) {
+      const daysToAdd = totalCellsNeeded - cells.length;
       for (let nextDay = 1; nextDay <= daysToAdd; nextDay++) {
         const nextMonth = viewingMonth === 11 ? 0 : viewingMonth + 1;
         const nextYear = viewingMonth === 11 ? viewingYear + 1 : viewingYear;
@@ -246,88 +246,97 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
       onClose={onClose}
       title={title}
       subtitle={formattedSelectedPreview}
-      maxHeight="90%"
-    >
-      <View style={styles.container}>
-        {/* Quick Presets Row */}
-        <View style={styles.presetsWrapper}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.presetsContent}
+      maxHeight="94%"
+      containerStyle={styles.sheetContainerOverride}
+      bodyStyle={styles.sheetBodyOverride}
+      headerRight={
+        !isCurrentViewingMonth ? (
+          <TouchableOpacity
+            onPress={handleJumpToToday}
+            style={[styles.headerTodayBtn, { borderColor: `${currentAccent.primary}40` }]}
+            activeOpacity={0.7}
+            accessibilityLabel="Jump to today"
+            accessibilityRole="button"
           >
-            {presets.map((preset) => {
-              const active = isSameDay(tempDate, preset.date);
-              return (
-                <TouchableOpacity
-                  key={preset.id}
-                  style={[
-                    styles.presetPill,
-                    active && [
-                      styles.presetPillActive,
-                      {
-                        backgroundColor: `${currentAccent.primary}18`,
-                        borderColor: currentAccent.primary,
-                      },
-                    ],
-                  ]}
-                  onPress={() => {
-                    haptics.tap();
-                    setTempDate(preset.date);
-                    setViewingYear(preset.date.getFullYear());
-                    setViewingMonth(preset.date.getMonth());
-                  }}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Select ${preset.label}`}
-                >
-                  <Text
-                    style={[
-                      styles.presetPillText,
-                      active && [styles.presetPillTextActive, { color: currentAccent.primary }],
-                    ]}
-                  >
-                    {preset.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {/* Calendar Frame */}
-        <View style={styles.calendarCard}>
-          {/* Month & Year Navigation Header */}
-          <View style={styles.navHeader}>
-            <TouchableOpacity
-              onPress={handlePrevMonth}
-              style={styles.navArrowBtn}
-              activeOpacity={0.7}
-              accessibilityLabel="Previous month"
-              accessibilityRole="button"
+            <RotateCcw size={11} color={currentAccent.primary} />
+            <Text style={[styles.headerTodayText, { color: currentAccent.primary }]}>Today</Text>
+          </TouchableOpacity>
+        ) : null
+      }
+    >
+      <View style={styles.modalWrapper}>
+        {/* Scrollable Body Container (Safe across all viewport heights) */}
+        <ScrollView
+          style={styles.scrollArea}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+        >
+          {/* Quick Presets Row */}
+          <View style={styles.presetsWrapper}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.presetsContent}
             >
-              <ChevronLeft size={18} color={THEME.colors.text} />
-            </TouchableOpacity>
+              {presets.map((preset) => {
+                const active = isSameDay(tempDate, preset.date);
+                return (
+                  <TouchableOpacity
+                    key={preset.id}
+                    style={[
+                      styles.presetPill,
+                      active && [
+                        styles.presetPillActive,
+                        {
+                          backgroundColor: `${currentAccent.primary}18`,
+                          borderColor: currentAccent.primary,
+                        },
+                      ],
+                    ]}
+                    onPress={() => {
+                      haptics.tap();
+                      setTempDate(preset.date);
+                      setViewingYear(preset.date.getFullYear());
+                      setViewingMonth(preset.date.getMonth());
+                    }}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Select ${preset.label}`}
+                  >
+                    <Text
+                      style={[
+                        styles.presetPillText,
+                        active && [styles.presetPillTextActive, { color: currentAccent.primary }],
+                      ]}
+                    >
+                      {preset.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
 
-            <View style={styles.monthYearTitleWrap}>
-              <Text style={styles.monthYearTitle}>
-                {MONTH_NAMES[viewingMonth]} <Text style={styles.yearTitle}>{viewingYear}</Text>
-              </Text>
-            </View>
+          {/* Calendar Frame: Fixed Height, Never Resizes */}
+          <View style={styles.calendarCard}>
+            {/* Month & Year Navigation Header: Symmetrical, Balanced, Center Title Never Shifts */}
+            <View style={styles.navHeader}>
+              <TouchableOpacity
+                onPress={handlePrevMonth}
+                style={styles.navArrowBtn}
+                activeOpacity={0.7}
+                accessibilityLabel="Previous month"
+                accessibilityRole="button"
+              >
+                <ChevronLeft size={18} color={THEME.colors.text} />
+              </TouchableOpacity>
 
-            <View style={styles.navHeaderRight}>
-              {!isCurrentViewingMonth && (
-                <TouchableOpacity
-                  onPress={handleJumpToToday}
-                  style={[styles.todayJumpBtn, { borderColor: `${currentAccent.primary}40` }]}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Jump to today"
-                  accessibilityRole="button"
-                >
-                  <RotateCcw size={11} color={currentAccent.primary} />
-                  <Text style={[styles.todayJumpText, { color: currentAccent.primary }]}>Today</Text>
-                </TouchableOpacity>
-              )}
+              <View style={styles.monthYearTitleWrap}>
+                <Text style={styles.monthYearTitle}>
+                  {MONTH_NAMES[viewingMonth]} <Text style={styles.yearTitle}>{viewingYear}</Text>
+                </Text>
+              </View>
 
               <TouchableOpacity
                 onPress={handleNextMonth}
@@ -339,75 +348,75 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
                 <ChevronRight size={18} color={THEME.colors.text} />
               </TouchableOpacity>
             </View>
-          </View>
 
-          {/* Days of Week Row */}
-          <View style={styles.dayOfWeekRow}>
-            {DAYS_OF_WEEK.map((d, index) => (
-              <View key={index} style={styles.dayOfWeekCell}>
-                <Text style={styles.dayOfWeekText}>{d}</Text>
-              </View>
-            ))}
-          </View>
+            {/* Days of Week Row */}
+            <View style={styles.dayOfWeekRow}>
+              {DAYS_OF_WEEK.map((d, index) => (
+                <View key={index} style={styles.dayOfWeekCell}>
+                  <Text style={styles.dayOfWeekText}>{d}</Text>
+                </View>
+              ))}
+            </View>
 
-          {/* Calendar Day Grid */}
-          <View style={styles.weeksContainer}>
-            {calendarWeeks.map((week, weekIdx) => (
-              <View key={weekIdx} style={styles.weekRow}>
-                {week.map((cell, dayIdx) => {
-                  const { day, month, year, isCurrentMonth, isToday, isSelected, disabled } = cell;
+            {/* Calendar Day Grid: Exactly 6 rows always */}
+            <View style={styles.weeksContainer}>
+              {calendarWeeks.map((week, weekIdx) => (
+                <View key={weekIdx} style={styles.weekRow}>
+                  {week.map((cell, dayIdx) => {
+                    const { day, month, year, isCurrentMonth, isToday, isSelected, disabled } = cell;
 
-                  return (
-                    <TouchableOpacity
-                      key={`${year}-${month}-${day}-${dayIdx}`}
-                      style={styles.dayCellTouch}
-                      onPress={() => handleSelectDay(year, month, day)}
-                      disabled={disabled}
-                      activeOpacity={0.7}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${day} ${MONTH_NAMES[month]} ${year}${isSelected ? ', selected' : ''}${isToday ? ', today' : ''}`}
-                    >
-                      <View
-                        style={[
-                          styles.dayBubble,
-                          isSelected && [
-                            styles.dayBubbleSelected,
-                            {
-                              backgroundColor: currentAccent.primary,
-                              shadowColor: currentAccent.primary,
-                            },
-                          ],
-                          !isSelected && isToday && [
-                            styles.dayBubbleToday,
-                            { borderColor: currentAccent.primary },
-                          ],
-                        ]}
+                    return (
+                      <TouchableOpacity
+                        key={`${year}-${month}-${day}-${dayIdx}`}
+                        style={styles.dayCellTouch}
+                        onPress={() => handleSelectDay(year, month, day)}
+                        disabled={disabled}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${day} ${MONTH_NAMES[month]} ${year}${isSelected ? ', selected' : ''}${isToday ? ', today' : ''}`}
                       >
-                        <Text
+                        <View
                           style={[
-                            styles.dayText,
-                            !isCurrentMonth && styles.dayTextDimmed,
-                            isSelected && styles.dayTextSelected,
-                            !isSelected && isToday && [styles.dayTextToday, { color: currentAccent.primary }],
-                            disabled && styles.dayTextDisabled,
+                            styles.dayBubble,
+                            isSelected && [
+                              styles.dayBubbleSelected,
+                              {
+                                backgroundColor: currentAccent.primary,
+                                shadowColor: currentAccent.primary,
+                              },
+                            ],
+                            !isSelected && isToday && [
+                              styles.dayBubbleToday,
+                              { borderColor: currentAccent.primary },
+                            ],
                           ]}
                         >
-                          {day}
-                        </Text>
-                        {!isSelected && isToday && (
-                          <View style={[styles.todayDot, { backgroundColor: currentAccent.primary }]} />
-                        )}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ))}
+                          <Text
+                            style={[
+                              styles.dayText,
+                              !isCurrentMonth && styles.dayTextDimmed,
+                              isSelected && styles.dayTextSelected,
+                              !isSelected && isToday && [styles.dayTextToday, { color: currentAccent.primary }],
+                              disabled && styles.dayTextDisabled,
+                            ]}
+                          >
+                            {day}
+                          </Text>
+                          {!isSelected && isToday && (
+                            <View style={[styles.todayDot, { backgroundColor: currentAccent.primary }]} />
+                          )}
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
           </View>
-        </View>
+        </ScrollView>
 
-        {/* Action Controls Footer */}
-        <View style={styles.footerRow}>
+        {/* Action Controls Footer: Permanently Docked, 100% Guaranteed Visible */}
+        <View style={styles.dockedFooter}>
           <TouchableOpacity
             style={styles.cancelBtn}
             onPress={() => {
@@ -444,10 +453,25 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    paddingTop: 4,
-    paddingBottom: 8,
-    gap: 12,
+  sheetContainerOverride: {
+    height: 590,
+    maxHeight: '94%',
+  },
+  sheetBodyOverride: {
+    flex: 1,
+  },
+  modalWrapper: {
+    flex: 1,
+    flexDirection: 'column',
+    justifyContent: 'space-between',
+  },
+  scrollArea: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingTop: 2,
+    paddingBottom: 6,
+    gap: 10,
   },
   // Presets
   presetsWrapper: {
@@ -483,7 +507,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: THEME.colors.hairline,
     padding: 12,
-    gap: 10,
+    gap: 8,
+    height: 344,
   },
   // Month Nav Header
   navHeader: {
@@ -491,7 +516,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 4,
-    paddingBottom: 4,
+    height: 36,
   },
   navArrowBtn: {
     width: 34,
@@ -518,22 +543,17 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: THEME.colors.textSecondary,
   },
-  navHeaderRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  todayJumpBtn: {
+  headerTodayBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: THEME.radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderWidth: 1,
   },
-  todayJumpText: {
+  headerTodayText: {
     fontSize: 11,
     fontWeight: '700',
   },
@@ -544,6 +564,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+    height: 24,
   },
   dayOfWeekCell: {
     flex: 1,
@@ -558,7 +579,7 @@ const styles = StyleSheet.create({
   },
   // Weeks Grid
   weeksContainer: {
-    gap: 4,
+    gap: 3,
   },
   weekRow: {
     flexDirection: 'row',
@@ -566,14 +587,14 @@ const styles = StyleSheet.create({
   },
   dayCellTouch: {
     flex: 1,
-    height: 42,
+    height: 37,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dayBubble: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -587,7 +608,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
   },
   dayText: {
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '600',
     color: THEME.colors.text,
   },
@@ -608,23 +629,26 @@ const styles = StyleSheet.create({
   },
   todayDot: {
     position: 'absolute',
-    bottom: 3,
-    width: 3.5,
-    height: 3.5,
-    borderRadius: 2,
+    bottom: 2,
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
   },
-  // Footer
-  footerRow: {
+  // Docked Footer
+  dockedFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginTop: 4,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.hairline,
+    backgroundColor: THEME.colors.surface,
   },
   cancelBtn: {
     flex: 1,
     height: 44,
     borderRadius: THEME.radius.lg,
-    backgroundColor: THEME.colors.surface,
+    backgroundColor: THEME.colors.surfaceElevated,
     borderWidth: 1,
     borderColor: THEME.colors.hairline,
     alignItems: 'center',
