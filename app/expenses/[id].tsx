@@ -634,11 +634,9 @@ export default function ExpenseDetailScreen() {
           <ArrowLeft size={20} color={THEME.colors.text} />
         </TouchableOpacity>
 
-        <View style={styles.navGroupBadge}>
-          <Text style={styles.navGroupText} numberOfLines={1}>
-            {expense?.groupName || 'Expense Details'}
-          </Text>
-        </View>
+        <Text style={styles.headerGroupName} numberOfLines={1}>
+          {expense?.groupName || 'Expense Details'}
+        </Text>
 
         <View style={styles.headerActions}>
           <TouchableOpacity
@@ -1074,25 +1072,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navGroupBadge: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: THEME.radius.full,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    maxWidth: 200,
-  },
-  navGroupText: {
-    fontSize: 12,
+  headerGroupName: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 8,
+    fontSize: 16,
     fontWeight: '700',
     color: THEME.colors.text,
-    letterSpacing: 0.2,
+    letterSpacing: -0.2,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
 
   // Scroll Content

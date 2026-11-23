@@ -291,11 +291,9 @@ export default function SettlementDetailScreen() {
           <ArrowLeft size={20} color={THEME.colors.text} />
         </TouchableOpacity>
 
-        <View style={styles.navGroupBadge}>
-          <Text style={styles.navGroupText} numberOfLines={1}>
-            {settlement?.groupName || 'Settlement Details'}
-          </Text>
-        </View>
+        <Text style={styles.headerGroupName} numberOfLines={1}>
+          {settlement?.groupName || 'Settlement Details'}
+        </Text>
 
         <View style={styles.headerRightActions}>
           <TouchableOpacity
@@ -625,20 +623,19 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navGroupBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-  },
-  navGroupText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: THEME.colors.textSecondary,
+  headerGroupName: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 8,
+    fontSize: 16,
+    fontWeight: '700',
+    color: THEME.colors.text,
     letterSpacing: -0.2,
   },
   scrollContent: {

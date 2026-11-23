@@ -1,5 +1,12 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Expense & Settlement Details Divless Header Group Name & Alignment Parity** 🎨 📱 ⚡ 🛡️ ✅:
+  - Removed the pill badge wrappers (`<View style={styles.navGroupBadge}>` with background fills, borders, and rounded corners) around group names in both [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx) and [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx).
+  - Switched group names to clean, divless typography (`<Text style={styles.headerGroupName}>`) with `flex: 1`, `fontSize: 16`, `fontWeight: '700'`, `marginLeft: 12`, and `color: THEME.colors.text`.
+  - Standardized positioning between the back button and action icons across both screens, eliminating horizontal jumpiness caused by differing action button counts on the right.
+  - Standardized action icon spacing (`gap: 8`) and frosted button borders across both navigation bars.
+  - Quality gates passed: `npx tsc --noEmit` and `npx jest --passWithNoTests` verified with 0 errors.
+
 - **Settlement Info Divless Transfer Arrow Refactor** 🎨 📱 ⚡ 🛡️ ✅:
   - In [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), removed the background pill box (`styles.bigArrowContainer` with `backgroundColor`, `borderWidth`, `borderColor`, and `borderRadius: 19`) enclosing the elongated center transfer arrow (`-->`).
   - Switched to an open, editorial, divless wrapper (`styles.centerArrowWrap`) with transparent layout and aligned `styles.arrowSpacer` to 38px, eliminating nested box clutter while preserving avatar and names row symmetry.
