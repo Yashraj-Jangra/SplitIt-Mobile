@@ -1115,6 +1115,11 @@ export default function NewExpenseModal() {
               <TouchableOpacity
                 onPress={() => {
                   haptics.tap();
+                  if (!numAmount || numAmount <= 0) {
+                    haptics.warning();
+                    Alert.alert('Amount Required', 'Please enter an expense amount greater than 0 before adjusting split options.');
+                    return;
+                  }
                   setShowSplitModal(true);
                 }}
                 style={styles.sentenceTriggerPill}

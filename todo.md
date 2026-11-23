@@ -1,5 +1,32 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Split Options Member Input Preservation, Active-Field Auto-Balancing & Multi-Platform Parity** 🐛 🎨 📱 🌐 🛡️ ⚡ ✅:
+  - **Preserved Custom Split Inputs on Member Toggle (Mobile)**:
+    - Root cause: In [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), `toggleSelectMember` was recalculating equal splits and overwriting `exactInputs` and `percentageInputs` across all participants on every single selection/deselection. Deselected members were overwritten with `'0.00'`, wiping out user customizations.
+    - Resolution: Refactored `toggleSelectMember` and `handleToggleAll` to purely toggle `selected` status without touching other members' custom inputs.
+    - Preserved each participant's customized value in state even while deselected so that re-selecting them cleanly restores their exact previous value.
+    - Configured inputs to display preserved values in locked/dimmed state when excluded rather than wiping to `'0.00'`.
+  - **Context-Aware "Tap to Balance" (Mobile)**:
+    - Root cause: `handleAutoBalanceExact` and `handleAutoBalancePercentage` hardcoded balancing strictly to the last member in the array (`selected[selected.length - 1]`).
+    - Resolution: Track active field with `focusedUserId` via `onFocus` on text inputs and row clicks.
+    - "Tap to balance" now dynamically targets the currently focused input field (with fallback to effective payer or last member).
+    - Added clear visual cues (`exactInputBoxFocused`, `currencyPrefixFocused`, `percentSuffixFocused`) highlighting active fields.
+  - **Zero / Invalid Amount Lock & Guard (Mobile)**:
+    - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx), clicking split options when amount is 0 or unentered triggers a warning alert requesting an expense amount first.
+    - In `SplitOptionsModal.tsx`, added a warning banner when `totalAmount <= 0`, disabled inputs, and blocked saving unbalanced zero amounts.
+  - **Monetary Share Price Sublines (Mobile & Web)**:
+    - Mobile: Displayed computed share price and percentage under each participant's name across all modes:
+      - `equally`: `= ₹X.XX (XX.XX%)`
+      - `unequally`: `= ₹X.XX (XX.XX% of total)`
+      - `by_percentage`: `= ₹X.XX (XX.XX%)`
+      - `by_shares`: `= ₹X.XX (N shares · XX.XX%)`
+    - Web ([`src/components/expenses/expense-form.tsx`](file:///d:/Projects/SplitIt-Web/src/components/expenses/expense-form.tsx)):
+      - In `SplitView`, switching to `by_percentage` automatically initializes equal distribution across selected members using `calculateEqualPercentages`.
+      - Displayed live monetary share price `= ₹X.XX` with share/percentage breakdown under each participant's name.
+  - **Quality Gates Passed**:
+    - Mobile: `npx tsc --noEmit` and `npx jest --passWithNoTests` verified with 0 errors.
+    - Web: `npx tsc --noEmit` verified with 0 errors.
+
 - **Split Options & Payer Selector Currency Preferences Rule Enforcement & Dollar Artifact Elimination** 🐛 🎨 📱 🛡️ ✅:
   - **Root Cause Identified (Accidental Literal `$` in JSX Interpolations)**:
     - In [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), expressions like `= {currencySymbol}${liveEqualPrice.toFixed(2)}` and `{currencySymbol}${exactSum.toFixed(2)} of {currencySymbol}${totalAmount.toFixed(2)}` mistakenly placed a literal `$` after `{currencySymbol}` in JSX.
