@@ -246,7 +246,7 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
         </Animated.View>
 
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           keyboardVerticalOffset={0}
           style={styles.keyboardWrap}
         >
@@ -260,38 +260,38 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
               containerStyle,
             ]}
           >
-          {/* Top Handle Drag Area */}
-          {showHandle && (
-            <View {...handlePanResponder.panHandlers} style={styles.handleWrap}>
-              <View style={styles.handleBar} />
-            </View>
-          )}
-
-          {/* Header Row Drag Area */}
-          {(title || showCloseButton || headerRight) && (
-            <View {...headerPanResponder.panHandlers} style={styles.headerRow}>
-              <View style={styles.titleCol}>
-                {Boolean(title) && <Text style={styles.sheetTitle}>{title}</Text>}
-                {Boolean(subtitle) && <Text style={styles.sheetSubtitle}>{subtitle}</Text>}
+            {/* Top Handle Drag Area */}
+            {showHandle && (
+              <View {...handlePanResponder.panHandlers} style={styles.handleWrap}>
+                <View style={styles.handleBar} />
               </View>
+            )}
 
-              <View style={styles.actionsCol}>
-                {headerRight}
-                {showCloseButton && (
-                  <TouchableOpacity
-                    onPress={handleClose}
-                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                    style={styles.closeBtn}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel="Close"
-                  >
-                    <X size={18} color={THEME.colors.textMuted} />
-                  </TouchableOpacity>
-                )}
+            {/* Header Row Drag Area */}
+            {(title || showCloseButton || headerRight) && (
+              <View {...headerPanResponder.panHandlers} style={styles.headerRow}>
+                <View style={styles.titleCol}>
+                  {Boolean(title) && <Text style={styles.sheetTitle}>{title}</Text>}
+                  {Boolean(subtitle) && <Text style={styles.sheetSubtitle}>{subtitle}</Text>}
+                </View>
+
+                <View style={styles.actionsCol}>
+                  {headerRight}
+                  {showCloseButton && (
+                    <TouchableOpacity
+                      onPress={handleClose}
+                      hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                      style={styles.closeBtn}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close"
+                    >
+                      <X size={18} color={THEME.colors.textMuted} />
+                    </TouchableOpacity>
+                  )}
+                </View>
               </View>
-            </View>
-          )}
+            )}
 
             {/* Sheet Body Content */}
             <View style={[styles.bodyContent, bodyStyle]}>{children}</View>
@@ -318,6 +318,7 @@ const styles = StyleSheet.create({
   keyboardWrap: {
     width: '100%',
     justifyContent: 'flex-end',
+    maxHeight: '100%',
   },
   sheetContainer: {
     backgroundColor: THEME.colors.surface,
@@ -328,6 +329,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 8,
     overflow: 'hidden',
+    flexShrink: 1,
   },
   handleWrap: {
     width: '100%',

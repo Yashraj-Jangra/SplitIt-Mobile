@@ -1,5 +1,20 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Bottom Sheet Modal Keyboard Avoidance & Visibility Restoration** 🐛 📱 ⚡ ⌨️ 🛡️ ✅:
+  - **Root Cause Identified (Native `<Modal>` vs. Activity Window Resizing)**:
+    - Activity routes in `MainActivity` (`app/expenses/new.tsx`, `app/settle/new.tsx`, `app/ai/chat.tsx`, etc.) rely on Android's `android:windowSoftInputMode="adjustResize"` to shrink the window automatically.
+    - However, React Native's `<Modal>` (`src/components/common/BottomSheetModal.tsx`, `PayerSelectModal.tsx`, `SplitOptionsModal.tsx`, `SetBudgetModal.tsx`) renders inside a separate native `android.app.Dialog` window that is NOT subject to the Activity's `adjustResize`.
+    - When `behavior={Platform.OS === 'ios' ? 'padding' : undefined}` was applied to `<Modal>` components, on Android `behavior` became `undefined`, causing `KeyboardAvoidingView` to return an empty style (`{}`), leaving modals completely hidden beneath the software keyboard whenever an input was focused.
+  - **Restored `behavior="padding"` on All Modal Dialogs**:
+    - Restored `behavior="padding"` on `KeyboardAvoidingView` across [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx), [`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx), [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), and [`src/components/groups/SetBudgetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/SetBudgetModal.tsx).
+    - `KeyboardAvoidingView` from `react-native-keyboard-controller` now calculates `relativeKeyboardHeight` and applies `paddingBottom` dynamically on both iOS and Android.
+  - **Bounded Sheet Constraints**:
+    - In `BottomSheetModal.tsx`, added `maxHeight: '100%'` to `styles.keyboardWrap` and `flexShrink: 1` to `styles.sheetContainer`.
+    - When the keyboard opens, tall bottom sheets (e.g. `maxHeight="86%"`) cleanly shrink and scroll internally without pushing header titles or close buttons off the top of the display.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Sliding Popup Dimmed Backdrop Fade Transition Decoupling** 🎨 ⚡ 📱 🛡️ ✨ ✅:
   - **Decoupled Backdrop Fade from Sheet Slide**:
     - Discovered that `<Modal animationType="slide">` on [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx) caused the entire window (including the full-screen dark scrim `rgba(0, 0, 0, 0.65)`) to slide up from the bottom of the screen.

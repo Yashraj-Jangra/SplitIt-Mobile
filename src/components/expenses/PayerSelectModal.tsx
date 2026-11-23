@@ -335,7 +335,7 @@ export function PayerSelectModal({
       <SafeAreaView style={styles.fullScreen} edges={['top', 'left', 'right']}>
         <KeyboardAvoidingView
           style={styles.keyboardContainer}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           keyboardVerticalOffset={0}
         >
           {/* Top Bar: ← Back | Who paid? | ✓ Confirm */}

@@ -343,7 +343,7 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
         </View>
 
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           keyboardVerticalOffset={0}
           style={{ flex: 1 }}
         >
