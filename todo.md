@@ -1,5 +1,15 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Settlement Info Divless Audit Logs & Details Table Removal** 🎨 📱 ⚡ 🛡️ ✅:
+  - **Divless Design Parity**: Removed the card/div wrapper (`backgroundColor`, `borderRadius: 14`, `borderWidth`, and `paddingHorizontal: 16`) enclosing `logsList` in [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx). Converted to the open, editorial hairline-separated structure matching expense details.
+  - **Sizing & Token Alignment**: Aligned `scrollContent` (`paddingHorizontal: 18`, `gap: 22`), `historySection`, `countBadge` (`borderRadius: THEME.radius.full`), `logTypePill` (`borderRadius: THEME.radius.full`), and comment bubbles with the exact tokens and widths used in expense records.
+  - **Settlement Details Table Removal**: Completely removed the redundant 4-row settlement details table ("Payment Method", "Date Recorded", "Group", "Status") and removed its associated dead styles and unused icon imports (`Wallet`, `ShieldCheck`).
+  - **Zero Expense Regression**: Preserved all expense record details code without any modifications.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` passed with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+
 - **Settlement Activity Logs Full Parity & Granular Change Diffs** 🐛 🌐 📱 ⚡ 🎨 🛡️ ✅:
   - **Issue Resolved**: Settlements record previously had broken and missing activity logs. When a settlement was updated, the initial "Created" log disappeared, edit diffs were dropped or rendered as unparsed descriptions without field changes, and `deduplicateExpenseLogs` did not handle settlement creation events.
   - **Settlement Service Structural Overhaul (`src/services/settlement.service.ts`)**:
