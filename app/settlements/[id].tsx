@@ -20,6 +20,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import {
   ArrowLeft,
+  ArrowRight,
   Trash2,
   Send,
   Plus,
@@ -29,7 +30,10 @@ import {
   CheckCircle2,
   Wallet,
   ShieldCheck,
+  UserPlus,
+  UserMinus,
 } from 'lucide-react-native';
+import { deduplicateExpenseLogs } from '../../src/services/expense.service';
 import { ElongatedArrowRight } from '../../src/components/common/ElongatedArrowRight';
 import { THEME } from '../../src/constants/theme';
 import { settlementService, SettlementDetailModel } from '../../src/services/settlement.service';
@@ -275,7 +279,7 @@ export default function SettlementDetailScreen() {
         : (viewerName !== 'You' ? viewerName : 'You'))
     : settlement?.payee?.name || params.payeeName || 'Member';
 
-  const logs = settlement?.logs || [];
+  const logs = useMemo(() => deduplicateExpenseLogs(settlement?.logs || []), [settlement?.logs]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -543,7 +547,39 @@ export default function SettlementDetailScreen() {
                       </View>
                     ) : null}
 
-                    {log.description && !isComment ? (
+                    {/* Granular Changes */}
+                    {log.changes && log.changes.length > 0 ? (
+                      <View style={styles.changesList}>
+                        {log.changes.map((ch, chIdx) => (
+                          <View key={chIdx} style={styles.changeItemRow}>
+                            <Text style={styles.changeFieldLabel}>{ch.field}:</Text>
+                            {ch.type === 'changed' ? (
+                              <View style={styles.changeDiffRow}>
+                                <Text style={styles.changeFrom}>{ch.from}</Text>
+                                <ArrowRight size={10} color={THEME.colors.textMuted} />
+                                <Text style={styles.changeTo}>{ch.to}</Text>
+                              </View>
+                            ) : ch.type === 'added' ? (
+                              <View style={styles.changeActionRow}>
+                                <UserPlus size={10} color={THEME.colors.success} />
+                                <Text style={styles.changeAddedText}>
+                                  {ch.detail ? (ch.detail.startsWith('Added') ? ch.detail : `Added ${ch.detail}`) : 'Added'}
+                                </Text>
+                              </View>
+                            ) : ch.type === 'removed' ? (
+                              <View style={styles.changeActionRow}>
+                                <UserMinus size={10} color={THEME.colors.critical} />
+                                <Text style={styles.changeRemovedText}>
+                                  {ch.detail ? (ch.detail.startsWith('Removed') ? ch.detail : `Removed ${ch.detail}`) : 'Removed'}
+                                </Text>
+                              </View>
+                            ) : (
+                              <Text style={styles.changeGeneric}>{ch.from}</Text>
+                            )}
+                          </View>
+                        ))}
+                      </View>
+                    ) : log.description && !isComment ? (
                       <Text style={styles.logDescriptionText}>{log.description}</Text>
                     ) : null}
                   </View>
@@ -960,6 +996,56 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: THEME.colors.textSecondary,
     lineHeight: 16,
+  },
+  changesList: {
+    gap: 4,
+    marginTop: 4,
+    paddingTop: 4,
+  },
+  changeItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  changeFieldLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary,
+  },
+  changeDiffRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  changeFrom: {
+    fontSize: 11,
+    color: THEME.colors.critical,
+    textDecorationLine: 'line-through',
+  },
+  changeTo: {
+    fontSize: 11,
+    color: THEME.colors.success,
+    fontWeight: '700',
+  },
+  changeActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  changeAddedText: {
+    fontSize: 11,
+    color: THEME.colors.success,
+    fontWeight: '600',
+  },
+  changeRemovedText: {
+    fontSize: 11,
+    color: THEME.colors.critical,
+    fontWeight: '600',
+  },
+  changeGeneric: {
+    fontSize: 11,
+    color: THEME.colors.textSecondary,
   },
   bottomCommentDock: {
     paddingHorizontal: 16,

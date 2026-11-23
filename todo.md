@@ -1,5 +1,26 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Settlement Activity Logs Full Parity & Granular Change Diffs** 🐛 🌐 📱 ⚡ 🎨 🛡️ ✅:
+  - **Issue Resolved**: Settlements record previously had broken and missing activity logs. When a settlement was updated, the initial "Created" log disappeared, edit diffs were dropped or rendered as unparsed descriptions without field changes, and `deduplicateExpenseLogs` did not handle settlement creation events.
+  - **Settlement Service Structural Overhaul (`src/services/settlement.service.ts`)**:
+    - Updated `getSettlementDetails` to query history with `settlementId` filter (`/api/history?groupId=...&settlementId=...`).
+    - Fixed creation log persistence: initial creation event is preserved and synthesized whenever absent (`!hasCreatedLog`), preventing creation log erasure upon subsequent edits.
+    - Preserved `changes` arrays across history event transformations for all edit types.
+    - Standardized deduplication of combined logs with `deduplicateExpenseLogs`.
+  - **Shared Deduplication Support (`src/services/expense.service.ts`)**:
+    - Expanded `deduplicateExpenseLogs` to support both `expense_created` and `settlement_created` event types and synthetic ID normalization.
+  - **Mobile Settlement Details Screen UI (`app/settlements/[id].tsx`)**:
+    - Integrated granular changes diff list matching `app/expenses/[id].tsx`.
+    - Rendered change rows with `{ch.field}:`, strikethrough red `from`, arrow icon, bold green `to`, and action pills for added/removed fields.
+    - Bound `logs` memo through `deduplicateExpenseLogs`.
+  - **Web Parity (`SplitIt-Web`)**:
+    - Added `getHistoryForSettlement` in `src/lib/services/history.service.ts` and updated `src/app/api/history/route.ts` to support `settlementId` queries.
+    - Added `'settlement_created'` to `relevantTypes` in `src/components/settlements/settlement-list-item.tsx`.
+  - **Quality Gates Passed**:
+    - Mobile: `npx tsc --noEmit` and `npx jest --passWithNoTests` verified with 0 errors.
+    - Web: `npx tsc --noEmit` and `npx vitest run src/__tests__/history-audit.test.ts` verified with 0 errors (19/19 tests passing).
+
+
 - **Per-Person Expense Update Audit Logs & Split Diff Resolution** 🐛 🌐 📱 ⚡ 🛡️ ✅:
   - **Issue Resolved**: When an expense amount or split was updated, audit logs previously outputted an uninformative, raw string (`Participants: previous split -> updated split`) without per-person breakdown.
   - **Core Split & Payer Diff Engine**: Implemented `diffSplitParticipants` and `diffPayers` in `@splitit/core` (`packages/core/src/history.ts`). Computes exact per-person debt adjustments (`changed [Name]'s share from ... to ...`), new participant additions, and removals while strictly omitting unchanged members.

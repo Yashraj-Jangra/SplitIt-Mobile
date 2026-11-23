@@ -125,8 +125,12 @@ const _cachedExpenseDetailsMap = new Map<string, ExpenseDetailModel>();
 export function deduplicateExpenseLogs(logs: ExpenseHistoryLog[]): ExpenseHistoryLog[] {
   if (!logs || logs.length === 0) return [];
 
+  const isCreatedType = (type?: string) => type === 'expense_created' || type === 'settlement_created';
+  const isSyntheticId = (id?: string) =>
+    id?.startsWith('created_') || id?.startsWith('log_init_') || id?.startsWith('init_');
+
   const hasRealCreatedLog = logs.some(
-    (l) => l.type === 'expense_created' && !l.id?.startsWith('created_') && !l.id?.startsWith('log_init_')
+    (l) => isCreatedType(l.type) && !isSyntheticId(l.id)
   );
 
   const seenIds = new Set<string>();
@@ -138,8 +142,8 @@ export function deduplicateExpenseLogs(logs: ExpenseHistoryLog[]): ExpenseHistor
       seenIds.add(log.id);
     }
 
-    if (log.type === 'expense_created') {
-      if (hasRealCreatedLog && (log.id?.startsWith('created_') || log.id?.startsWith('log_init_'))) {
+    if (isCreatedType(log.type)) {
+      if (hasRealCreatedLog && isSyntheticId(log.id)) {
         return false;
       }
       if (seenCreated) {

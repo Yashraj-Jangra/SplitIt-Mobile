@@ -308,9 +308,14 @@ export const settlementService = {
             let historyList: any[] = [];
             if (targetGId) {
               try {
-                const hRes = await fetch(`${API_BASE_URL}/api/history?groupId=${targetGId}`, { headers });
+                const hRes = await fetch(`${API_BASE_URL}/api/history?groupId=${targetGId}&settlementId=${settlementId}`, { headers });
                 if (hRes.ok) {
                   historyList = await hRes.json();
+                } else {
+                  const fallbackRes = await fetch(`${API_BASE_URL}/api/history?groupId=${targetGId}`, { headers });
+                  if (fallbackRes.ok) {
+                    historyList = await fallbackRes.json();
+                  }
                 }
               } catch {
                 // Ignore history error
@@ -335,48 +340,78 @@ export const settlementService = {
                 ? `${found.paidTo.firstName} ${found.paidTo.lastName || ''}`.trim()
                 : found.paidTo?.name || 'Member';
 
+            const targetId = String(settlementId);
             const relevantHistory = historyList.filter((h: any) => {
+              const hSetId = String(h.data?.settlementId || '');
+              const hNewId = String(h.data?.newSettlementId || '');
+              const hOrigId = String(h.data?.originalSettlementId || '');
               return (
-                h.data?.settlementId === settlementId ||
-                h.data?.newSettlementId === settlementId ||
-                (h.eventType && h.eventType.startsWith('settlement_') && h.description?.includes(settlementId))
+                hSetId === targetId ||
+                hNewId === targetId ||
+                hOrigId === targetId ||
+                (h.eventType && h.eventType.startsWith('settlement_') && h.description?.includes(targetId))
               );
             });
 
-            const logs: ExpenseHistoryLog[] = relevantHistory.map((h: any) => ({
-              id: h.id,
-              type: h.eventType,
-              actorName: h.actor?.firstName
-                ? `${h.actor.firstName} ${h.actor.lastName || ''}`.trim()
-                : h.actor?.name || 'Member',
-              actorAvatar: h.actor?.avatarUrl,
-              timestamp: new Date(h.timestamp).toLocaleString('en-IN', {
-                month: 'short',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              }),
-              timeAgo: 'Just now',
-              description: h.description,
-            }));
+            const parsedLogs: ExpenseHistoryLog[] = relevantHistory.map((h: any) => {
+              const rawChanges = h.data?.changes || [];
+              const changesList: any[] = [];
+              for (const ch of rawChanges) {
+                changesList.push({
+                  field: ch.field,
+                  from: String(ch.from || ''),
+                  to: String(ch.to || ''),
+                  type: ch.type || (ch.to !== undefined && ch.from !== undefined ? 'changed' : 'info'),
+                  detail: ch.detail || '',
+                });
+              }
 
-            if (logs.length === 0) {
-              logs.push({
-                id: `log_init_${settlementId}`,
-                type: 'settlement_created',
-                actorName: payerName,
-                timestamp: rawDate.toLocaleDateString('en-IN', {
+              const rawTs = h.timestamp || h.createdAt ? new Date(h.timestamp || h.createdAt) : new Date();
+              return {
+                id: h.id || `log_${Math.random()}`,
+                type: h.eventType || h.type,
+                actorName: h.actor?.firstName
+                  ? `${h.actor.firstName} ${h.actor.lastName || ''}`.trim()
+                  : h.actor?.name || 'Member',
+                actorAvatar: h.actor?.avatarUrl,
+                timestamp: rawTs.toLocaleDateString('en-IN', {
                   month: 'short',
                   day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+                timeAgo: rawTs.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
+                description: h.description,
+                changes: changesList,
+              };
+            });
+
+            // Ensure creation log is always present
+            const hasCreatedLog = parsedLogs.some(
+              (l) => l.type === 'settlement_created' || l.type === 'expense_created'
+            );
+            if (!hasCreatedLog) {
+              const createdDate = found.createdAt
+                ? new Date(found.createdAt)
+                : (found.date ? new Date(found.date) : new Date());
+              parsedLogs.push({
+                id: `created_${settlementId}`,
+                type: 'settlement_created',
+                actorName: payerName,
+                actorAvatar: found.paidBy?.avatarUrl,
+                timestamp: createdDate.toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
                   year: 'numeric',
                 }),
-                timeAgo: 'Recorded',
+                timeAgo: createdDate.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
                 description: `Settlement recorded: ${payerName} paid ${payeeName} ${getActiveCurrencySymbol()}${Number(found.amount || 0).toFixed(2)}.`,
+                changes: [],
               });
             }
 
             const comments = _settlementCommentsCache.get(settlementId) || [];
-            const combinedLogs = [...logs, ...comments];
+            const combinedLogs = deduplicateExpenseLogs([...parsedLogs, ...comments]);
 
             const detail: SettlementDetailModel = {
               id: found.id,
