@@ -1088,7 +1088,7 @@ export default function NewExpenseModal() {
                   placeholderTextColor={THEME.colors.textMuted}
                   keyboardType="decimal-pad"
                   returnKeyType="done"
-                  autoFocus
+                  autoFocus={!isEditMode}
                 />
               </View>
             </View>

@@ -1,5 +1,11 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Disable Default Keyboard Auto-Focus on Expense Edit** ⌨️ 📱 🎨 🛡️ ✅:
+  - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx), updated the amount `TextInput` `autoFocus` property to `autoFocus={!isEditMode}`.
+  - When opening in edit mode (`params.expenseId`), the keyboard no longer automatically pops up and covers the screen, allowing users to inspect or change splits, category, notes, or date without keyboard obstruction.
+  - When creating a new expense (`!isEditMode`), `autoFocus={true}` remains active for rapid amount entry.
+  - Quality gates passed (`tsc --noEmit` and `jest --passWithNoTests`).
+
 - **Home Page Recent Transactions Heading & View All Activity Visual Alignment** 🎨 📱 🛡️ ✅:
   - In [`app/(tabs)/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/(tabs)/index.tsx), updated the "Recent Transactions" section header `View all >` button:
     - Changed the `ChevronRight` icon color from `THEME.colors.primary` to `THEME.colors.textMuted` to perfectly match the adjacent "View all" label.
