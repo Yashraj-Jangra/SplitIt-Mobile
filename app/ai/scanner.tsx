@@ -548,7 +548,8 @@ const styles = StyleSheet.create({
   },
   contentWrap: {
     gap: 4,
-    paddingVertical: THEME.spacing.xs,
+    paddingTop: THEME.spacing.xs,
+    paddingBottom: THEME.spacing.md,
   },
   hairlineDivider: {
     height: StyleSheet.hairlineWidth,

@@ -21,7 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, AlertCircle, Sparkles } from 'lucide-react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../common/KeyboardStickyBottomBar';
 import { calculateEqualAmounts } from '@splitit/core';
 import { THEME } from '../../constants/theme';
@@ -394,7 +394,7 @@ export function PayerSelectModal({
           >
             {/* Page 0: Single Person List */}
             <View style={{ width, flex: 1 }}>
-              <ScrollView
+              <KeyboardAwareScrollView
                 style={styles.verticalList}
                 contentContainerStyle={styles.verticalListContent}
                 showsVerticalScrollIndicator={false}
@@ -440,7 +440,7 @@ export function PayerSelectModal({
                     </TouchableOpacity>
                   );
                 })}
-              </ScrollView>
+              </KeyboardAwareScrollView>
             </View>
 
             {/* Page 1: Multiple People Matrix */}
@@ -482,12 +482,13 @@ export function PayerSelectModal({
                 </View>
               </View>
 
-              <ScrollView
+              <KeyboardAwareScrollView
                 style={styles.verticalList}
                 contentContainerStyle={styles.verticalListContent}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 showsVerticalScrollIndicator={false}
+                bottomOffset={Platform.OS === 'ios' ? 70 : 80}
               >
                 {members.map((m) => {
                   const isSelected = !!selectedPayers[m.id];
@@ -599,7 +600,7 @@ export function PayerSelectModal({
                     </TouchableOpacity>
                   );
                 })}
-              </ScrollView>
+              </KeyboardAwareScrollView>
             </View>
           </ScrollView>
 

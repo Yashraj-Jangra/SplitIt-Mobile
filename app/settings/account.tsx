@@ -1,4 +1,4 @@
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import React, { useState } from 'react';
 import {
   View,
@@ -169,11 +169,12 @@ export default function AccountSettingsScreen() {
         keyboardVerticalOffset={0}
         style={{ flex: 1 }}
       >
-        <ScrollView
+        <KeyboardAwareScrollView
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 40 + insets.bottom }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          bottomOffset={30}
         >
           {/* Avatar Hero Banner */}
           <View style={styles.avatarSection}>
@@ -318,7 +319,7 @@ export default function AccountSettingsScreen() {
               )}
             </TouchableOpacity>
           </View>
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

@@ -1,5 +1,27 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Universal Keyboard Gap Normalization & Modal Navigation Bar Inset System** ⌨️ 🎨 ⚡ 📱 🛡️ 🩹 ✅:
+  - **Eliminated Excessive Button-to-Keyboard Gaps Across Screens**:
+    - Removed incorrect `keyboardVerticalOffset={insets.top + 12}` (~60px artificial dead space) in [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx) and [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx).
+    - Normalized to `keyboardVerticalOffset={0}` across all `KeyboardAvoidingView` instances using `react-native-keyboard-controller`.
+    - Standardized `KeyboardStickyBottomBar` padding to `keyboardPaddingBottom={8}` and `idlePaddingBottom={12-14}`, creating a tight, consistent resting gap flush above the keyboard.
+  - **Fixed 2nd Option Cutoff & System Navigation Bar Inset Collapse**:
+    - In [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx), upgraded `closedPadding` to `Math.max(insets.bottom, 28) + 16` (~44px minimum clearance).
+    - In [`app/ai/scanner.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/scanner.tsx), added `paddingBottom: THEME.spacing.md` to `contentWrap`, ensuring the "Choose from Gallery" option and footer note have ample breathing room above the Android 3-button or gesture bar.
+  - **Auto-Scrolling Input Visibility Architecture (`KeyboardAwareScrollView`)**:
+    - Replaced plain `ScrollView` with `KeyboardAwareScrollView` (`bottomOffset={70-90}`) across:
+      - Settle Up ([`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx)) — Amount & Custom Note inputs.
+      - Add Expense ([`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx)) — Description, Amount, Inline Notes, and split participants.
+      - Split Options Modal ([`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx)) — Participant custom amount & percentage inputs.
+      - Payer Select Modal ([`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx)) — Multiple payer amount fields.
+      - Set Budget Modal ([`src/components/groups/SetBudgetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/SetBudgetModal.tsx)) — Group budget limit input.
+      - Auth screens: Signup ([`app/(auth)/signup.tsx`](file:///d:/Projects/SplitIt-Mobile/app/(auth)/signup.tsx)) & Login ([`app/(auth)/login.tsx`](file:///d:/Projects/SplitIt-Mobile/app/(auth)/login.tsx)).
+      - Settings & Admin: Create Group ([`app/groups/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/groups/new.tsx)), Account ([`app/settings/account.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settings/account.tsx)), Payment/UPI ([`app/settings/payment.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settings/payment.tsx)), and Support ([`app/support/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/new.tsx)).
+    - When any input field is tapped or focused, it automatically and smoothly scrolls into full view above the sticky action dock and software keyboard.
+  - **Quality Gates**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Sleek Sliding Popup & Open Editorial No-Div Scanner Redesign (`app/ai/scanner.tsx`)** 🎨 ⚡ 📱 🛡️ ✨ ✅:
   - **Replaced Full-Page Scanner with Sliding Bottom Sheet (`BottomSheetModal`)**:
     - Replaced the full-screen layout with an elegant sliding bottom sheet modal matching SplitIt's flagship bottom sheet architecture.

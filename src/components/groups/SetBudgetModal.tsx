@@ -36,7 +36,7 @@ import { haptics } from '../../services/haptics.service';
 import { MASTER_CATEGORY_ICONS } from '../../utils/category-icons';
 import { useCurrency } from '../../contexts/currency.context';
 import { useAppTheme } from '../../contexts/theme.context';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../common/KeyboardStickyBottomBar';
 
 interface SetBudgetModalProps {
@@ -343,16 +343,17 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
         </View>
 
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
+          behavior="padding"
+          keyboardVerticalOffset={0}
           style={{ flex: 1 }}
         >
-          <ScrollView
+          <KeyboardAwareScrollView
             style={styles.scrollBody}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
+            bottomOffset={60}
           >
             {/* ── SECTION: OPEN EDITORIAL HERO AMOUNT (NO-DIV) ── */}
             <View style={styles.heroAmountSection}>
@@ -739,7 +740,7 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
                 </View>
               )}
             </View>
-          </ScrollView>
+          </KeyboardAwareScrollView>
 
           {/* Pinned Bottom Footer Action (Anchored flush above keyboard) */}
           <KeyboardStickyBottomBar

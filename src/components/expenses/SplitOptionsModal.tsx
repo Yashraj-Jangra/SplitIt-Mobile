@@ -21,7 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, AlertCircle, Plus, Minus } from 'lucide-react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../common/KeyboardStickyBottomBar';
 import {
   calculateSplitAmounts,
@@ -590,12 +590,13 @@ export function SplitOptionsModal({
 
               return (
                 <View key={mode.type} style={{ width, flex: 1 }}>
-                  <ScrollView
+                  <KeyboardAwareScrollView
                     style={styles.verticalList}
                     contentContainerStyle={styles.verticalListContent}
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="on-drag"
                     showsVerticalScrollIndicator={false}
+                    bottomOffset={Platform.OS === 'ios' ? 70 : 80}
                   >
                     {/* Mode Header Banner (Splitwise Style) */}
                     <View style={styles.modeHeaderBanner}>
@@ -840,7 +841,7 @@ export function SplitOptionsModal({
                         </TouchableOpacity>
                       );
                     })}
-                  </ScrollView>
+                  </KeyboardAwareScrollView>
                 </View>
               );
             })}

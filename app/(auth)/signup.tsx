@@ -1,4 +1,4 @@
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
@@ -164,11 +164,12 @@ export default function SignupScreen() {
         style={styles.container}
       >
         <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-          <ScrollView
+          <KeyboardAwareScrollView
             contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 20) + 16 }]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
+            bottomOffset={40}
           >
             {/* Gracefully Sliding & Collapsing Hero Banner */}
             <Animated.View
@@ -377,7 +378,7 @@ export default function SignupScreen() {
                 <Text style={[styles.footerLink, { color: currentAccent.primary }]}> Log In</Text>
               </TouchableOpacity>
             </View>
-          </ScrollView>
+          </KeyboardAwareScrollView>
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
     </SafeAreaView>

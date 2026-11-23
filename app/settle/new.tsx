@@ -29,7 +29,7 @@ import {
   Star,
   User,
 } from 'lucide-react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { THEME } from '../../src/constants/theme';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
 import { useAuth } from '../../src/contexts/auth.context';
@@ -596,14 +596,15 @@ export default function SettleUpModal() {
 
       <KeyboardAvoidingView
         behavior="padding"
-        keyboardVerticalOffset={insets.top + (Platform.OS === 'ios' ? 8 : 12)}
+        keyboardVerticalOffset={0}
         style={styles.flexOne}
       >
-        <ScrollView
+        <KeyboardAwareScrollView
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 160 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
+          bottomOffset={Platform.OS === 'ios' ? 80 : 90}
         >
           {isLoadingGroup && members.length === 0 ? (
             <View style={styles.loadingBox}>
@@ -778,14 +779,14 @@ export default function SettleUpModal() {
               </View>
             </>
           )}
-        </ScrollView>
+        </KeyboardAwareScrollView>
 
         {/* ── 4. Bottom Dock: UPI Checkbox + Single Main Button (Anchored above keyboard) ── */}
         <KeyboardStickyBottomBar
           insideKeyboardAvoidingView={true}
           style={styles.bottomDock}
-          keyboardPaddingBottom={Platform.OS === 'ios' ? 12 : 14}
-          idlePaddingBottom={Platform.OS === 'ios' ? 16 : 14}
+          keyboardPaddingBottom={8}
+          idlePaddingBottom={Platform.OS === 'ios' ? 14 : 12}
         >
           {/* UPI App Checkbox Row */}
           <TouchableOpacity

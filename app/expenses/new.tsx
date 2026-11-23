@@ -45,7 +45,7 @@ import { authService } from '../../src/services/auth.service';
 import { settingsService } from '../../src/services/settings.service';
 import { appEventEmitter } from '../../src/services/event-emitter';
 import { CategoryIcon } from '../../src/utils/category-icons';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { PayerSelectModal, MultiPayerEntry } from '../../src/components/expenses/PayerSelectModal';
 import { PrimaryActionButton } from '@/components/common/PrimaryActionButton';
 import { KeyboardStickyBottomBar } from '@/components/common/KeyboardStickyBottomBar';
@@ -951,7 +951,7 @@ export default function NewExpenseModal() {
             <KeyboardAvoidingView
               style={styles.keyboardContainer}
               behavior="padding"
-              keyboardVerticalOffset={insets.top + (Platform.OS === 'ios' ? 8 : 12)}
+              keyboardVerticalOffset={0}
             >
               {/* Sleek Minimal Header */}
               <View style={styles.header}>
@@ -1012,12 +1012,13 @@ export default function NewExpenseModal() {
         </View>
 
         {/* Scrollable Form Body */}
-        <ScrollView
+        <KeyboardAwareScrollView
           style={styles.scrollArea}
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
+          bottomOffset={Platform.OS === 'ios' ? 70 : 80}
         >
           {/* Hero Details Block: Category Left + Underline Inputs Right */}
           <View style={styles.detailsHeroRow}>
@@ -1173,7 +1174,7 @@ export default function NewExpenseModal() {
               ))}
             </ScrollView>
           </View>
-        </ScrollView>
+        </KeyboardAwareScrollView>
 
         {/* Keyboard-Anchored Accessory Toolbar (Date & Notes stay above keyboard always) */}
         <View style={styles.anchoredToolbar}>
@@ -1289,7 +1290,7 @@ export default function NewExpenseModal() {
         <KeyboardStickyBottomBar
           insideKeyboardAvoidingView={true}
           style={styles.bottomBar}
-          keyboardPaddingBottom={Platform.OS === 'ios' ? 12 : 14}
+          keyboardPaddingBottom={8}
           idlePaddingBottom={Platform.OS === 'ios' ? 14 : 12}
         >
           {isEditMode && !hasChanges && (

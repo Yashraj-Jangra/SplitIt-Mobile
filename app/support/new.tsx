@@ -1,4 +1,4 @@
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import React, { useState, useRef } from 'react';
 import {
   View,
@@ -169,7 +169,7 @@ export default function NewSupportTicketModal() {
         behavior="padding"
         keyboardVerticalOffset={0}
       >
-        <ScrollView
+        <KeyboardAwareScrollView
           contentContainerStyle={[
             styles.scrollContent,
             { paddingBottom: Math.max(insets.bottom, 16) + 80 },
@@ -177,6 +177,7 @@ export default function NewSupportTicketModal() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
+          bottomOffset={30}
         >
           {/* Error Banner */}
           {errorMsg ? (
@@ -320,7 +321,7 @@ export default function NewSupportTicketModal() {
               thumbColor={THEME.colors.surface}
             />
           </View>
-        </ScrollView>
+        </KeyboardAwareScrollView>
 
         {/* Docked Sticky Bottom Submission Bar */}
         <View
