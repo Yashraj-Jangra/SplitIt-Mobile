@@ -28,7 +28,7 @@ import {
   User,
 } from 'lucide-react-native';
 import { ElongatedArrowRight } from '../../src/components/common/ElongatedArrowRight';
-import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { THEME } from '../../src/constants/theme';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
 import { useAuth } from '../../src/contexts/auth.context';
@@ -594,11 +594,7 @@ export default function SettleUpModal() {
         </TouchableOpacity>
       </View>
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
-        style={styles.flexOne}
-      >
+      <View style={styles.flexOne}>
         <KeyboardAwareScrollView
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 160 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
@@ -783,7 +779,7 @@ export default function SettleUpModal() {
 
         {/* ── 4. Bottom Dock: UPI Checkbox + Single Main Button (Anchored above keyboard) ── */}
         <KeyboardStickyBottomBar
-          insideKeyboardAvoidingView={true}
+          insideKeyboardAvoidingView={false}
           style={styles.bottomDock}
           keyboardPaddingBottom={8}
           idlePaddingBottom={Platform.OS === 'ios' ? 14 : 12}
@@ -868,7 +864,7 @@ export default function SettleUpModal() {
             accessibilityLabel="Record Settlement"
           />
         </KeyboardStickyBottomBar>
-      </KeyboardAvoidingView>
+      </View>
 
       {/* ── 5. User Selection Modal (Shows ALL Members; Auto-Deselects Opposite Party If Same) ── */}
       <BottomSheetModal

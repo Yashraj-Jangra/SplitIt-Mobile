@@ -112,6 +112,8 @@ const styles = StyleSheet.create({
     width: '100%',
     paddingHorizontal: 16,
     paddingTop: 8,
+    zIndex: 10,
+    elevation: 8,
   },
   topBorder: {
     borderTopWidth: 1,

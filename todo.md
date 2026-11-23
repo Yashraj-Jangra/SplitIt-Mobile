@@ -1,5 +1,20 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Add Expense & Settle Up Primary Button Keyboard Docking Architecture Fix** 🐛 📱 ⚡ ⌨️ 🛡️ ✅:
+  - **Root Cause Identified (Double Abstraction & Disabled Reanimated Translation)**:
+    - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx) and [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), both screens were wrapping their layouts in `KeyboardAvoidingView` with `insideKeyboardAvoidingView={true}` on `KeyboardStickyBottomBar`.
+    - When `insideKeyboardAvoidingView` is `true`, `KeyboardStickyBottomBar` turns OFF its hardware-accelerated `transform: [{ translateY: height.value + offset }]` worklet and only applies padding, delegating the upward motion entirely to `KeyboardAvoidingView`.
+    - However, on Android `KeyboardAvoidingView` had `behavior={undefined}` (and inside transparent modals/edge-to-edge does not calculate screen-absolute coordinates), causing `KeyboardAvoidingView` to apply zero padding. Because both mechanisms stopped translating, the bottom bar never moved and stayed completely hidden beneath the software keyboard.
+  - **Direct Reanimated Translation & Removal of Conflicting Wrapper**:
+    - Removed the redundant `<KeyboardAvoidingView>` wrappers from [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx) and [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), replacing them with standard layout `<View style={styles.keyboardContainer}>` and `<View style={styles.flexOne}>`.
+    - Enabled autonomous UI-thread keyboard tracking on `KeyboardStickyBottomBar` with `insideKeyboardAvoidingView={false}` across both screens.
+    - `KeyboardStickyBottomBar` now translates upward synchronously with `height.value` from `useReanimatedKeyboardAnimation()`, docking the Save button ("Record Expense" / "Record Settlement") precisely 8px above the software keyboard at 60/120fps on both iOS and Android.
+    - Inside `KeyboardAwareScrollView`, `bottomOffset={90}` and generous bottom padding ensure focused text inputs and participant avatars remain comfortably visible above the docked bottom button.
+    - In [`src/components/common/KeyboardStickyBottomBar.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/KeyboardStickyBottomBar.tsx), added `zIndex: 10, elevation: 8` to `styles.container` so the floating action bar and its buttons always render in front of underlying scroll content.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Bottom Sheet Modal Keyboard Avoidance & Visibility Restoration** 🐛 📱 ⚡ ⌨️ 🛡️ ✅:
   - **Root Cause Identified (Native `<Modal>` vs. Activity Window Resizing)**:
     - Activity routes in `MainActivity` (`app/expenses/new.tsx`, `app/settle/new.tsx`, `app/ai/chat.tsx`, etc.) rely on Android's `android:windowSoftInputMode="adjustResize"` to shrink the window automatically.

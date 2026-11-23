@@ -45,7 +45,7 @@ import { authService } from '../../src/services/auth.service';
 import { settingsService } from '../../src/services/settings.service';
 import { appEventEmitter } from '../../src/services/event-emitter';
 import { CategoryIcon } from '../../src/utils/category-icons';
-import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { PayerSelectModal, MultiPayerEntry } from '../../src/components/expenses/PayerSelectModal';
 import { PrimaryActionButton } from '@/components/common/PrimaryActionButton';
 import { KeyboardStickyBottomBar } from '@/components/common/KeyboardStickyBottomBar';
@@ -948,11 +948,7 @@ export default function NewExpenseModal() {
               },
             ]}
           >
-            <KeyboardAvoidingView
-              style={styles.keyboardContainer}
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              keyboardVerticalOffset={0}
-            >
+            <View style={styles.keyboardContainer}>
               {/* Sleek Minimal Header */}
               <View style={styles.header}>
                 <TouchableOpacity
@@ -1293,7 +1289,7 @@ export default function NewExpenseModal() {
 
         {/* Floating Bottom Sticky Action Button */}
         <KeyboardStickyBottomBar
-          insideKeyboardAvoidingView={true}
+          insideKeyboardAvoidingView={false}
           style={styles.bottomBar}
           keyboardPaddingBottom={8}
           idlePaddingBottom={Platform.OS === 'ios' ? 14 : 12}
@@ -1570,7 +1566,7 @@ export default function NewExpenseModal() {
             </SafeAreaView>
           </View>
         </Modal>
-            </KeyboardAvoidingView>
+            </View>
           </Animated.View>
         </SafeAreaView>
       </Animated.View>
