@@ -227,13 +227,26 @@ export default function GroupDetailScreen() {
   const scrollViewRef = useRef<any>(null);
   const scrollY = useRef(new Animated.Value(0)).current;
 
+  const stickyThreshold = SCROLL_DISTANCE + statStripHeight;
+  const minTabHeight = Math.max(420, Dimensions.get('window').height - stickyThreshold - 80);
+
   // Smooth Hardware-Accelerated 2-Window Sliding Stage via Reanimated worklets
   const [transitionState, setTransitionState] = useState<TabTransitionState | null>(null);
+  const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabHeightsRef = useRef<Partial<Record<TabType, number>>>({});
   const slideProgress = useSharedValue(0);
-  const stageHeight = useSharedValue(600);
+  const stageHeight = useSharedValue(minTabHeight);
   const isMovingRight = useSharedValue(true);
   const stageWidth = Math.max(0, Dimensions.get('window').width);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current) {
+        clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const scrollYRef = useRef(0);
   useEffect(() => {
@@ -298,10 +311,13 @@ export default function GroupDetailScreen() {
 
   const slidingStageStyle = useAnimatedStyle(() => {
     if (!transitionState) {
-      return {};
+      return {
+        minHeight: minTabHeight,
+      };
     }
     return {
-      height: stageHeight.value,
+      minHeight: minTabHeight,
+      height: Math.max(stageHeight.value, minTabHeight),
       overflow: 'hidden',
     };
   });
@@ -328,8 +344,6 @@ export default function GroupDetailScreen() {
       ],
     };
   });
-
-  const stickyThreshold = SCROLL_DISTANCE + statStripHeight;
 
   const scrollToTop = () => {
     if (scrollViewRef.current?.scrollTo) {
@@ -422,9 +436,15 @@ export default function GroupDetailScreen() {
   };
 
   const finalizeTabChange = useCallback((finishedTab: TabType) => {
+    if (transitionTimerRef.current) {
+      clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+    cancelAnimation(slideProgress);
+    cancelAnimation(stageHeight);
+    slideProgress.value = 0;
     setActiveTab(finishedTab);
     setTransitionState(null);
-    slideProgress.value = 0;
   }, []);
 
   const handleTabChange = useCallback(
@@ -432,6 +452,11 @@ export default function GroupDetailScreen() {
       const currentTarget = transitionState ? transitionState.toTab : activeTab;
       if (newTab === currentTarget) return;
       haptics.tap();
+
+      if (transitionTimerRef.current) {
+        clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = null;
+      }
 
       const prevIndex = TABS.indexOf(currentTarget);
       const nextIndex = TABS.indexOf(newTab);
@@ -453,8 +478,8 @@ export default function GroupDetailScreen() {
       }
 
       // 5. Measure heights and trigger true hardware-accelerated 2-window sliding animation
-      const fromH = tabHeightsRef.current[currentTarget] || stageHeight.value || 600;
-      const toH = tabHeightsRef.current[newTab] || fromH;
+      const fromH = Math.max(tabHeightsRef.current[currentTarget] || stageHeight.value || minTabHeight, minTabHeight);
+      const toH = Math.max(tabHeightsRef.current[newTab] || fromH, minTabHeight);
 
       cancelAnimation(slideProgress);
       cancelAnimation(stageHeight);
@@ -470,16 +495,20 @@ export default function GroupDetailScreen() {
       });
 
       slideProgress.value = 0;
+
+      // Fail-safe watchdog timer: guarantees transition never gets stuck even if worklet drops callback
+      transitionTimerRef.current = setTimeout(() => {
+        finalizeTabChange(newTab);
+      }, 320);
+
       slideProgress.value = withTiming(
         1,
         {
           duration: 280,
           easing: Easing.bezier(0.22, 1, 0.36, 1), // Apple / Material 3 fluid deceleration curve
         },
-        (finished) => {
-          if (finished) {
-            runOnJS(finalizeTabChange)(newTab);
-          }
+        () => {
+          runOnJS(finalizeTabChange)(newTab);
         }
       );
 
@@ -488,7 +517,7 @@ export default function GroupDetailScreen() {
         easing: Easing.bezier(0.22, 1, 0.36, 1),
       });
     },
-    [activeTab, transitionState, stickyThreshold, finalizeTabChange]
+    [activeTab, transitionState, stickyThreshold, finalizeTabChange, minTabHeight]
   );
 
   const tabSwipeGesture = useMemo(() => {
@@ -1401,7 +1430,7 @@ export default function GroupDetailScreen() {
                   pointerEvents="none"
                   style={[styles.slidingWindow, outgoingWindowStyle]}
                 >
-                  <View style={styles.tabSection}>
+                  <View style={[styles.tabSection, { minHeight: minTabHeight }]}>
                     {renderTabContent(transitionState.fromTab)}
                   </View>
                 </Reanimated.View>
@@ -1411,13 +1440,14 @@ export default function GroupDetailScreen() {
                   style={[styles.slidingWindow, incomingWindowStyle]}
                 >
                   <View
-                    style={styles.tabSection}
+                    style={[styles.tabSection, { minHeight: minTabHeight }]}
                     onLayout={(e) => {
                       const h = e.nativeEvent.layout.height;
                       if (h > 0) {
                         onTabContentLayout(transitionState.toTab, h);
-                        if (Math.abs(h - stageHeight.value) > 2) {
-                          stageHeight.value = withTiming(h, {
+                        const targetH = Math.max(h, minTabHeight);
+                        if (Math.abs(targetH - stageHeight.value) > 16) {
+                          stageHeight.value = withTiming(targetH, {
                             duration: 200,
                             easing: Easing.bezier(0.22, 1, 0.36, 1),
                           });
@@ -1431,7 +1461,7 @@ export default function GroupDetailScreen() {
               </>
             ) : (
               <View
-                style={styles.tabSection}
+                style={[styles.tabSection, { minHeight: minTabHeight }]}
                 onLayout={(e) => {
                   const h = e.nativeEvent.layout.height;
                   if (h > 0) {
@@ -1970,8 +2000,8 @@ const styles = StyleSheet.create({
   slidingWindow: {
     position: 'absolute',
     top: 0,
-    left: 10,
-    right: 10,
+    left: 0,
+    right: 0,
   },
 
   // Content Scroll

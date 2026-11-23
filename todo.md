@@ -1,5 +1,20 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Group Details Tab Transition Height Glitch & Freeze Resolution** 🐛 📱 ⚡ 🎨 🛡️ ✅:
+  - **Root Causes Identified**:
+    1. **Worklet Cancellation Lockout / Freeze ("and stuck")**: In `handleTabChange`, `finalizeTabChange` was strictly gated behind `if (finished)` on `withTiming(1, ..., callback)`. Rapid tab switching, native pan gestures, or frame drops caused `finished` to be `false` or the completion worklet callback to be dropped by Reanimated. Because `finalizeTabChange` never executed, `transitionState` stayed non-null permanently, locking `slidingStageStyle` to a fixed height with `overflow: 'hidden'` and keeping `pointerEvents="none"` on the tab containers forever.
+    2. **Sudden Stage Height Collapse & Snapping ("glitches out")**: When switching between tabs of drastically different heights or unmeasured tabs, the animated stage height ran towards an uncalibrated default, while incoming `onLayout` abruptly fired micro-adjustments. When the transition ended, `slidingStageStyle` dropped `{ height }` abruptly, causing the container to violently snap to content height and causing Android `ScrollView` to jump when the total content height shrank below the viewport.
+    3. **Double Horizontal Inset Jump**: `styles.tabSectionWrapper` had `paddingHorizontal: 10`, while `styles.slidingWindow` had `position: 'absolute', left: 10, right: 10`. During sliding transitions, an extra 10dp of horizontal padding was applied, which popped outward when the transition completed.
+  - **Comprehensive Fix Implemented in [`app/groups/[id]/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/groups/[id]/index.tsx)**:
+    - **Fail-Safe Watchdog Timer & Unconditional Finalization**: Added `transitionTimerRef` with a 320ms safety timeout that guarantees `finalizeTabChange` is invoked even if a Reanimated worklet callback is dropped or interrupted. Removed the `if (finished)` guard on `withTiming` completion.
+    - **Clean Transition Pipeline & Interruption Handling**: In `finalizeTabChange`, cleared safety timers, cancelled active animations on `slideProgress` and `stageHeight`, reset `slideProgress.value = 0`, and set `transitionState = null`. In `handleTabChange`, properly cleared any pending transition timer before dispatching new animations.
+    - **Stable Viewport-Aware Clamped Height (`minTabHeight`)**: Introduced `minTabHeight = Math.max(420, Dimensions.get('window').height - stickyThreshold - 80)` applied to `slidingStageStyle`, the outgoing window, incoming window, and the idle `tabSection`. This guarantees the tab container never collapses below the available viewport below the sticky tab bar, preventing Android ScrollView scroll snapping.
+    - **Debounced / Thresholded `onLayout` Height Adjustment**: In the incoming window's `onLayout`, clamped layout heights to `minTabHeight` and only animated `stageHeight` if `Math.abs(targetH - stageHeight.value) > 16`, preventing jitter from subpixel measurement differences.
+    - **Horizontal Parity Fix**: Set `styles.slidingWindow` to `left: 0, right: 0`, completely eliminating the 10dp horizontal padding jump.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors across entire project.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
 - **Expense & Settlement Details Divless Header Group Name & Alignment Parity** 🎨 📱 ⚡ 🛡️ ✅:
   - Removed the pill badge wrappers (`<View style={styles.navGroupBadge}>` with background fills, borders, and rounded corners) around group names in both [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx) and [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx).
   - Switched group names to clean, divless typography (`<Text style={styles.headerGroupName}>`) with `flex: 1`, `fontSize: 16`, `fontWeight: '700'`, `marginLeft: 12`, and `color: THEME.colors.text`.
