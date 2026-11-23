@@ -247,8 +247,6 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
       title={title}
       subtitle={formattedSelectedPreview}
       maxHeight="94%"
-      containerStyle={styles.sheetContainerOverride}
-      bodyStyle={styles.sheetBodyOverride}
       headerRight={
         !isCurrentViewingMonth ? (
           <TouchableOpacity
@@ -453,24 +451,15 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
 };
 
 const styles = StyleSheet.create({
-  sheetContainerOverride: {
-    height: 590,
-    maxHeight: '94%',
-  },
-  sheetBodyOverride: {
-    flex: 1,
-  },
   modalWrapper: {
-    flex: 1,
-    flexDirection: 'column',
-    justifyContent: 'space-between',
+    gap: 12,
   },
   scrollArea: {
-    flex: 1,
+    maxHeight: 420,
   },
   scrollContent: {
     paddingTop: 2,
-    paddingBottom: 6,
+    paddingBottom: 2,
     gap: 10,
   },
   // Presets
@@ -638,11 +627,10 @@ const styles = StyleSheet.create({
   dockedFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingTop: 8,
-    borderTopWidth: 1,
+    gap: 12,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: THEME.colors.hairline,
-    backgroundColor: THEME.colors.surface,
   },
   cancelBtn: {
     flex: 1,
@@ -655,12 +643,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cancelBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 13.5,
+    fontWeight: '700',
     color: THEME.colors.textSecondary,
   },
   confirmBtn: {
-    flex: 2,
+    flex: 1,
     height: 44,
     borderRadius: THEME.radius.lg,
     flexDirection: 'row',

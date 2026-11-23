@@ -203,8 +203,10 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
   });
 
   const animatedSheetStyle = useAnimatedStyle(() => {
-    // Robust baseline to guarantee safe clearance above Android 3-button & gesture nav bars
-    const closedPadding = Math.max(insets.bottom, 28) + 16;
+    // Robust baseline to guarantee safe clearance above Android 3-button & gesture nav bars without excessive voids
+    const closedPadding = insets.bottom > 0
+      ? insets.bottom + 8
+      : (Platform.OS === 'android' ? 18 : 14);
     const paddingBottom = interpolate(
       progress.value,
       [0, 1],

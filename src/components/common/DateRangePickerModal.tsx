@@ -313,8 +313,6 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
       title={title}
       subtitle={modalSubtitle}
       maxHeight="94%"
-      containerStyle={styles.sheetContainerOverride}
-      bodyStyle={styles.sheetBodyOverride}
     >
       <View style={styles.modalWrapper}>
         {/* Scrollable Body: Fits all viewports without button truncation */}
@@ -723,23 +721,14 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
 };
 
 const styles = StyleSheet.create({
-  sheetContainerOverride: {
-    height: 650,
-    maxHeight: '94%',
-  },
-  sheetBodyOverride: {
-    flex: 1,
-  },
   modalWrapper: {
-    flex: 1,
-    flexDirection: 'column',
-    justifyContent: 'space-between',
+    gap: 12,
   },
   scrollArea: {
-    flex: 1,
+    maxHeight: 440,
   },
   scrollContent: {
-    paddingBottom: 8,
+    paddingBottom: 4,
   },
   presetsWrapper: {
     marginBottom: 10,
@@ -1000,26 +989,25 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 10,
-    marginTop: 8,
+    gap: 12,
+    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: THEME.colors.hairline,
-    gap: 10,
   },
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
+    height: 44,
+    paddingHorizontal: 16,
     borderRadius: THEME.radius.lg,
     backgroundColor: THEME.colors.surfaceElevated,
     borderWidth: 1,
     borderColor: THEME.colors.hairline,
   },
   clearBtnText: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '700',
     color: THEME.colors.textSecondary,
   },
@@ -1029,7 +1017,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 11,
+    height: 44,
     borderRadius: THEME.radius.lg,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,

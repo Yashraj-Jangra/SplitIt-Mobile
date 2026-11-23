@@ -1,5 +1,17 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Calendar Popup Bottom Empty Space Elimination & Action Buttons Spacing Normalization** 🎨 📱 ⚡ 🛡️ ✅:
+  - **Issues Resolved**:
+    1. **Excessive Empty Space Inside & Below Calendar Popups**: `DatePickerModal` and `DateRangePickerModal` hardcoded arbitrary container heights (`height: 590` and `height: 650`) on `sheetContainerOverride`, stretching the scroll area and leaving 60dp–100dp of empty dead void between the calendar card and action footer. Furthermore, `BottomSheetModal` used `closedPadding = Math.max(insets.bottom, 28) + 16`, inflating resting bottom clearance to 44dp–64dp and causing huge bottom voids below sheets.
+    2. **Inconsistent Action Button Spacing & Proportions**: In `DatePickerModal`, `cancelBtn` was `flex: 1` while `confirmBtn` was `flex: 2`, with unbalanced top padding (`paddingTop: 8`) and no bottom breathing room against the hairline divider.
+  - **Comprehensive Fix Implemented**:
+    - **Natural Content-Adaptive Sizing**: Removed hardcoded `height: 590` and `height: 650` in [`src/components/common/DatePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DatePickerModal.tsx) and [`src/components/common/DateRangePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DateRangePickerModal.tsx). Modals now size naturally and snugly to their content, eliminating all internal dead space while retaining viewport capping (`maxHeight="94%"`) with smooth scrolling for smaller screens.
+    - **Symmetrical 1:1 Action Buttons**: In `DatePickerModal`, balanced `cancelBtn` and `confirmBtn` with matching `flex: 1`, `height: 44`, `borderRadius: THEME.radius.lg`, `fontSize: 13.5`, and `fontWeight: '700'`. Standardized `dockedFooter` with `gap: 12`, `paddingTop: 12`, and `borderTopWidth: StyleSheet.hairlineWidth`.
+    - **Snug Bottom Sheet Baseline**: In [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx), normalized `closedPadding` to `insets.bottom > 0 ? insets.bottom + 8 : (Platform.OS === 'android' ? 18 : 14)`. Eliminates bloated 44dp+ bottom gaps across all bottom sheets while safely clearing gesture pills and 3-button navigation bars.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors across entire project.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
 - **Scan Receipt Option Popup Icon Consistency** 🎨 📱 🛡️ ✅:
   - In [`app/ai/scanner.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/scanner.tsx), harmonized the "Take Photo" and "Choose from Gallery" option icons.
   - Removed accent-tinted override on "Take Photo" icon node container (`backgroundColor: currentAccent.primaryMuted`, `borderColor: currentAccent.borderFocus`) and changed icon color from `currentAccent.primary` to `THEME.colors.text` (white), matching "Choose from Gallery".
