@@ -950,7 +950,7 @@ export default function NewExpenseModal() {
           >
             <KeyboardAvoidingView
               style={styles.keyboardContainer}
-              behavior="padding"
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
               keyboardVerticalOffset={0}
             >
               {/* Sleek Minimal Header */}
@@ -1014,7 +1014,7 @@ export default function NewExpenseModal() {
         {/* Scrollable Form Body */}
         <KeyboardAwareScrollView
           style={styles.scrollArea}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 + insets.bottom }]}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: 140 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -1141,7 +1141,12 @@ export default function NewExpenseModal() {
               </Text>
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.avatarRingsScroll}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.avatarRingsScroll}
+              keyboardShouldPersistTaps="handled"
+            >
               {participants.map((member) => (
                 <TouchableOpacity
                   key={member.id}

@@ -671,7 +671,7 @@ export default function ExpenseDetailScreen() {
       {/* ── 2. SCROLLABLE CONTENT BODY ── */}
       <KeyboardAvoidingView
         style={styles.flexOne}
-        behavior="padding"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
         <ScrollView

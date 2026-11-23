@@ -375,7 +375,7 @@ export default function AiChatModal() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <KeyboardAvoidingView
         style={styles.keyboardContainer}
-        behavior="padding"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
         {/* ── Flagship Header (Dragger removed, clean elevated branding) ─── */}

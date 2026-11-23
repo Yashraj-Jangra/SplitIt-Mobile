@@ -1,5 +1,22 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Add/Edit Expense Save Button & Participant Section Root Cause Resolution** 🐛 🎨 📱 🛡️ ⚡ ⌨️ ✅:
+  - **Root Cause 1: Android `adjustResize` Double-Offset Squashing Resolved**:
+    - Discovered that combining `android:windowSoftInputMode="adjustResize"` with `KeyboardAvoidingView behavior="padding"` added double the keyboard height (~600px total reduction), crushing `KeyboardAwareScrollView`'s usable height to near zero and pushing `KeyboardStickyBottomBar` (containing the primary save button) completely off-screen on Android.
+    - Updated `KeyboardAvoidingView` to `behavior={Platform.OS === 'ios' ? 'padding' : undefined}` across [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx), [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), [`app/ai/chat.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/chat.tsx), [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx), [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), [`app/support/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/[id].tsx), [`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx), [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), and [`src/components/groups/SetBudgetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/SetBudgetModal.tsx).
+    - Android now resizes natively via `adjustResize` without artificial padding offsets, eliminating both the button cutoff in Add Expense and the excessive button-to-keyboard void in Settle Up and AI Chat.
+  - **Root Cause 2: Android Transparent Modal Inset Collapse & Baseline Clearance**:
+    - In [`src/components/common/KeyboardStickyBottomBar.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/KeyboardStickyBottomBar.tsx), resolved the issue where Android transparent modals (`presentation: 'transparentModal'`) report `insets.bottom === 0`, causing `closedPadding` to fall back to only 12px and burying 36px of the button underneath the 48dp system 3-button navigation bar.
+    - Enforced safe baseline navigation bar clearance:
+      `closedPadding = isAndroid ? Math.max(insets.bottom, 28) + (insets.bottom > 0 ? idlePaddingBottom : 12) : Math.max(insets.bottom, idlePaddingBottom);`
+      This guarantees ~40px clearance above transparent modals and full navigation bar clearance on physical devices.
+  - **Root Cause 3: Participant Rings Clearance & Tap Ingestion**:
+    - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx), expanded `contentContainerStyle` on `KeyboardAwareScrollView` from `paddingBottom: 24 + insets.bottom` to `paddingBottom: 140 + insets.bottom`. The "Split with" section and participant avatars now scroll with generous breathing room well above the docked toolbar and save button.
+    - Added `keyboardShouldPersistTaps="handled"` to the horizontal participant avatars `ScrollView`, ensuring instant participant toggle on the first tap even when the software keyboard is open.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
 - **Settlement VPA Disabled States & Lock Icon Purge** 🩹 🎨 📱 🛡️ ✅:
   - **Replaced Lock Icons with Authentic Disabled UI**:
     - In [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), purged `Lock` icons from the QR code header button and UPI settlement option checkbox.

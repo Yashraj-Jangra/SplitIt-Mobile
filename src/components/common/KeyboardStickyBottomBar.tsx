@@ -3,6 +3,7 @@ import {
   StyleSheet,
   StyleProp,
   ViewStyle,
+  Platform,
 } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -61,9 +62,14 @@ export const KeyboardStickyBottomBar: React.FC<KeyboardStickyBottomBarProps> = (
 }) => {
   const insets = useSafeAreaInsets();
   const { progress, height } = useReanimatedKeyboardAnimation();
+  const isAndroid = Platform.OS === 'android';
 
   const animatedStyle = useAnimatedStyle(() => {
-    const closedPadding = Math.max(insets.bottom, idlePaddingBottom);
+    // On Android, transparent modals or edge-to-edge can report insets.bottom as 0.
+    // Ensure a baseline navigation bar clearance (28dp) so the action button never sits under the system navigation bar.
+    const closedPadding = isAndroid
+      ? Math.max(insets.bottom, 28) + (insets.bottom > 0 ? idlePaddingBottom : 12)
+      : Math.max(insets.bottom, idlePaddingBottom);
 
     if (insideKeyboardAvoidingView) {
       const dynamicPadding = interpolate(
@@ -81,7 +87,7 @@ export const KeyboardStickyBottomBar: React.FC<KeyboardStickyBottomBarProps> = (
         transform: [{ translateY: height.value + offset }],
       };
     }
-  }, [insets.bottom, idlePaddingBottom, keyboardPaddingBottom, insideKeyboardAvoidingView]);
+  }, [insets.bottom, idlePaddingBottom, keyboardPaddingBottom, insideKeyboardAvoidingView, isAndroid]);
 
   return (
     <Animated.View
