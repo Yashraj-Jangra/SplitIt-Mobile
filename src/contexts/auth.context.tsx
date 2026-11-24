@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { authService, AuthUser, AuthResponse } from '../services/auth.service';
 import { groupService } from '../services/group.service';
 import { expenseService } from '../services/expense.service';
@@ -21,6 +21,23 @@ interface AuthContextType {
   refreshUser: () => Promise<void>;
 }
 
+function isSameAuthUser(a: AuthUser | null, b: AuthUser): boolean {
+  if (!a) return false;
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.firstName === b.firstName &&
+    a.lastName === b.lastName &&
+    a.username === b.username &&
+    a.email === b.email &&
+    a.avatarUrl === b.avatarUrl &&
+    a.role === b.role &&
+    a.upiId === b.upiId &&
+    a.mobileNumber === b.mobileNumber &&
+    a.countryCode === b.countryCode
+  );
+}
+
 const defaultAuthContext: AuthContextType = {
   user: null,
   isLoading: true,
@@ -38,7 +55,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const clearAllAppData = async () => {
+  const isMountedRef = useRef(true);
+  // Incremented on every sign-in, sign-up, and sign-out so stale async profile fetches cannot write across accounts
+  const sessionEpochRef = useRef(0);
+  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const clearAllAppData = useCallback(async () => {
     // 1. Wipe all user-scoped caches from persistent storage
     await storageService.clearAllUserData();
 
@@ -51,102 +80,125 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     settlementService.clearCache();
     supportService.clearCache();
     demoService.clearCache();
-  };
+  }, []);
 
-  const refreshUser = async () => {
-    try {
-      const cached = await authService.getCachedUser();
-      if (!cached) {
-        return;
-      }
-      setUser(cached);
-      const remote = await authService.fetchUserProfile();
-      if (remote) {
-        setUser(remote);
-      }
-    } catch {
-      // safe fallback
+  const syncRemoteProfile = useCallback((token: string | undefined, expectedEpoch: number) => {
+    authService
+      .fetchUserProfile(token)
+      .then((remote) => {
+        if (remote && isMountedRef.current && sessionEpochRef.current === expectedEpoch) {
+          setUser((prev) => (isSameAuthUser(prev, remote) ? prev : remote));
+          demoService.preloadDismissedState(remote.id).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    if (inFlightRefreshRef.current) {
+      return inFlightRefreshRef.current;
     }
-  };
+
+    const epoch = sessionEpochRef.current;
+    let task: Promise<void> | null = null;
+    task = (async () => {
+      try {
+        const token = await authService.getToken();
+        if (!token || sessionEpochRef.current !== epoch) {
+          return;
+        }
+        const cached = await authService.getCachedUser();
+        if (!cached || !isMountedRef.current || sessionEpochRef.current !== epoch) {
+          return;
+        }
+        setUser((prev) => (isSameAuthUser(prev, cached) ? prev : cached));
+
+        const remote = await authService.fetchUserProfile(token);
+        if (remote && isMountedRef.current && sessionEpochRef.current === epoch) {
+          setUser((prev) => (isSameAuthUser(prev, remote) ? prev : remote));
+        }
+      } catch {
+        // safe fallback
+      } finally {
+        if (inFlightRefreshRef.current === task) {
+          inFlightRefreshRef.current = null;
+        }
+      }
+    })();
+
+    inFlightRefreshRef.current = task;
+    return task;
+  }, []);
 
   useEffect(() => {
+    const initialEpoch = sessionEpochRef.current;
     // Check for existing session in Keychain/Keystore
     const rehydrateAuth = async () => {
       try {
         const token = await authService.getToken();
-        if (token) {
+        if (token && isMountedRef.current && sessionEpochRef.current === initialEpoch) {
           const cachedUser = await authService.getCachedUser();
-          if (cachedUser) {
+          if (cachedUser && isMountedRef.current && sessionEpochRef.current === initialEpoch) {
             setUser(cachedUser);
             demoService.preloadDismissedState(cachedUser.id).catch(() => {});
           }
           // Fetch authoritative profile with upiId in background
-          authService.fetchUserProfile(token).then((remote) => {
-            if (remote) {
-              setUser(remote);
-              demoService.preloadDismissedState(remote.id).catch(() => {});
-            }
-          });
+          syncRemoteProfile(token, initialEpoch);
         }
       } catch {
         // Rehydration fallback
       } finally {
-        setIsLoading(false);
+        if (isMountedRef.current) {
+          setIsLoading(false);
+        }
       }
     };
 
     rehydrateAuth();
-  }, []);
+  }, [syncRemoteProfile]);
 
-  const signInWithEmail = async (email: string, password: string): Promise<AuthResponse> => {
+  const signInWithEmail = useCallback(async (email: string, password: string): Promise<AuthResponse> => {
+    const epoch = ++sessionEpochRef.current;
+    inFlightRefreshRef.current = null;
     await clearAllAppData();
     const res = await authService.signInWithEmail(email, password);
-    if (res.success && res.user) {
+    if (res.success && res.user && isMountedRef.current && sessionEpochRef.current === epoch) {
       setUser(res.user);
       demoService.preloadDismissedState(res.user.id).catch(() => {});
-      authService.fetchUserProfile(res.token).then((remote) => {
-        if (remote) {
-          setUser(remote);
-          demoService.preloadDismissedState(remote.id).catch(() => {});
-        }
-      });
+      syncRemoteProfile(res.token, epoch);
     }
     return res;
-  };
+  }, [clearAllAppData, syncRemoteProfile]);
 
-  const signUpWithEmail = async (name: string, email: string, password: string): Promise<AuthResponse> => {
+  const signUpWithEmail = useCallback(async (name: string, email: string, password: string): Promise<AuthResponse> => {
+    const epoch = ++sessionEpochRef.current;
+    inFlightRefreshRef.current = null;
     await clearAllAppData();
     const res = await authService.signUpWithEmail(name, email, password);
-    if (res.success && res.user) {
+    if (res.success && res.user && isMountedRef.current && sessionEpochRef.current === epoch) {
       setUser(res.user);
       demoService.preloadDismissedState(res.user.id).catch(() => {});
-      authService.fetchUserProfile(res.token).then((remote) => {
-        if (remote) {
-          setUser(remote);
-          demoService.preloadDismissedState(remote.id).catch(() => {});
-        }
-      });
+      syncRemoteProfile(res.token, epoch);
     }
     return res;
-  };
+  }, [clearAllAppData, syncRemoteProfile]);
 
-  const signInWithGoogle = async (): Promise<AuthResponse> => {
+  const signInWithGoogle = useCallback(async (): Promise<AuthResponse> => {
+    const epoch = ++sessionEpochRef.current;
+    inFlightRefreshRef.current = null;
     await clearAllAppData();
     const res = await authService.signInWithGoogle();
-    if (res.success && res.user) {
+    if (res.success && res.user && isMountedRef.current && sessionEpochRef.current === epoch) {
       setUser(res.user);
       demoService.preloadDismissedState(res.user.id).catch(() => {});
-      authService.fetchUserProfile(res.token).then((remote) => {
-        if (remote) {
-          setUser(remote);
-          demoService.preloadDismissedState(remote.id).catch(() => {});
-        }
-      });
+      syncRemoteProfile(res.token, epoch);
     }
     return res;
-  };
+  }, [clearAllAppData, syncRemoteProfile]);
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
+    sessionEpochRef.current += 1;
+    inFlightRefreshRef.current = null;
     // 1. Immediately reset React context user state
     setUser(null);
 
@@ -158,29 +210,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearAllAppData(),
       authService.clearSession(),
     ]);
-  };
+  }, [clearAllAppData]);
 
-  const updateUserProfile = async (updates: Partial<AuthUser>): Promise<AuthUser | null> => {
+  const updateUserProfile = useCallback(async (updates: Partial<AuthUser>): Promise<AuthUser | null> => {
+    const epoch = sessionEpochRef.current;
     const updated = await authService.updateUserProfile(updates);
-    if (updated) {
+    if (updated && isMountedRef.current && sessionEpochRef.current === epoch) {
       setUser(updated);
     }
     return updated;
-  };
+  }, []);
+
+  const contextValue = useMemo<AuthContextType>(
+    () => ({
+      user,
+      isLoading,
+      signInWithEmail,
+      signUpWithEmail,
+      signInWithGoogle,
+      signOut,
+      updateUserProfile,
+      refreshUser,
+    }),
+    [user, isLoading, signInWithEmail, signUpWithEmail, signInWithGoogle, signOut, updateUserProfile, refreshUser]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isLoading,
-        signInWithEmail,
-        signUpWithEmail,
-        signInWithGoogle,
-        signOut,
-        updateUserProfile,
-        refreshUser,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );
