@@ -10,12 +10,6 @@ import {
 import {
   Calendar as CalendarIcon,
   ChevronDown,
-  TrendingUp,
-  PieChart as PieChartIcon,
-  Users,
-  Award,
-  Sparkles,
-  Layers,
 } from 'lucide-react-native';
 import { THEME } from '../../constants/theme';
 import { useAppTheme } from '../../contexts/theme.context';
@@ -23,6 +17,7 @@ import { useCurrency } from '../../contexts/currency.context';
 import { haptics } from '../../services/haptics.service';
 import { GroupDetailData, GroupExpense, GroupMember } from '../../services/group.service';
 import { CategoryIcon, getCategoryColor } from '../../utils/category-icons';
+import { parseExpenseDisplayDate, getTimelineBucket } from '../../utils/date-utils';
 import { DateRangePickerModal, DateRange } from '../common/DateRangePickerModal';
 import { DonutChart, DonutSlice } from '../charts/DonutChart';
 import { SpendingTimelineChart, TimelineDataPoint } from '../charts/SpendingTimelineChart';
@@ -69,9 +64,11 @@ export const GroupAnalysisTab: React.FC<GroupAnalysisTabProps> = ({
     const list = expenses || [];
     if (!dateRange.from && !dateRange.to) return list;
 
+    const fallbackYear = (dateRange.to || dateRange.from)?.getFullYear();
+
     return list.filter((exp) => {
-      const d = exp.rawDate ? new Date(exp.rawDate) : new Date(exp.date);
-      if (isNaN(d.getTime())) return true;
+      const d = parseExpenseDisplayDate(exp.rawDate, exp.date, fallbackYear);
+      if (!d) return false;
 
       if (dateRange.from) {
         const fromMidnight = new Date(
@@ -123,11 +120,12 @@ export const GroupAnalysisTab: React.FC<GroupAnalysisTabProps> = ({
           if (pUid && memberShareMap[pUid]) {
             memberShareMap[pUid].share += pOwed;
           } else {
-            const found = members.find(
-              (m) =>
-                m.name.toLowerCase() === (p.user?.name || p.name || '').toLowerCase() ||
-                m.name.toLowerCase() === (p.user?.firstName || '').toLowerCase()
-            );
+            const mNameLower = (p.user?.name || p.name || '').toLowerCase();
+            const fNameLower = (p.user?.firstName || '').toLowerCase();
+            const found = members.find((m) => {
+              const memberName = (m.name || '').toLowerCase();
+              return memberName && (memberName === mNameLower || memberName === fNameLower);
+            });
             if (found && memberShareMap[found.id]) {
               memberShareMap[found.id].share += pOwed;
             }
@@ -200,48 +198,27 @@ export const GroupAnalysisTab: React.FC<GroupAnalysisTabProps> = ({
       .sort((a, b) => b.total - a.total);
 
     // 3. Spending Over Time Data
-    const timelineMap: Record<string, { amount: number; fullDate: string }> = {};
+    const timelineMap: Record<string, { amount: number; label: string; fullDate: string }> = {};
 
     validExpenses.forEach((exp) => {
-      const d = exp.rawDate ? new Date(exp.rawDate) : new Date(exp.date);
-      if (isNaN(d.getTime())) return;
+      const d = parseExpenseDisplayDate(exp.rawDate, exp.date);
+      if (!d) return;
 
-      let key = '';
-      let displayLabel = '';
-      let fullDateStr = d.toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' });
+      const bucket = getTimelineBucket(d, frequency, 'en-IN');
 
-      if (frequency === 'daily') {
-        key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        displayLabel = d.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
-      } else if (frequency === 'weekly') {
-        const firstDayOfWeek = new Date(d);
-        firstDayOfWeek.setDate(d.getDate() - d.getDay());
-        key = `${firstDayOfWeek.getFullYear()}-W${Math.ceil(firstDayOfWeek.getDate() / 7)}`;
-        displayLabel = firstDayOfWeek.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
-        fullDateStr = `Week of ${displayLabel}`;
-      } else {
-        key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-        displayLabel = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
-        fullDateStr = d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+      if (!timelineMap[bucket.key]) {
+        timelineMap[bucket.key] = { amount: 0, label: bucket.label, fullDate: bucket.fullDate };
       }
-
-      if (!timelineMap[key]) {
-        timelineMap[key] = { amount: 0, fullDate: fullDateStr };
-      }
-      timelineMap[key].amount += Number(exp.amount) || 0;
+      timelineMap[bucket.key].amount += Number(exp.amount) || 0;
     });
 
     const timelineData: TimelineDataPoint[] = Object.entries(timelineMap)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([_, val], i, arr) => {
-        const parts = val.fullDate.split(' ');
-        const shortLabel = parts.length > 1 ? `${parts[0]} ${parts[1]}` : val.fullDate;
-        return {
-          label: shortLabel,
-          amount: val.amount,
-          fullDate: val.fullDate,
-        };
-      });
+      .map(([_, val]) => ({
+        label: val.label,
+        amount: val.amount,
+        fullDate: val.fullDate,
+      }));
 
     return {
       totalSpend,

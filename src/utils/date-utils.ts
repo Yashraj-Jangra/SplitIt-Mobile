@@ -1,0 +1,105 @@
+export type TimelineFrequency = 'daily' | 'weekly' | 'monthly';
+
+export interface TimelineBucket {
+  key: string;
+  label: string;
+  fullDate: string;
+}
+
+const FOUR_DIGIT_YEAR_RE = /\b\d{4}\b/;
+const MONTH_NAME_OR_MD_RE =
+  /(?:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b|^\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?$)/i;
+
+/**
+ * Parses an expense date from an ISO `rawDate` timestamp or display date string (e.g. "Nov 14", "Today").
+ * Avoids JS/Hermes yearless parsing defaulting to 2001 and returns null when unparseable.
+ */
+export function parseExpenseDisplayDate(
+  rawDate?: string | Date | null,
+  displayDate?: string | null,
+  fallbackYear: number = new Date().getFullYear()
+): Date | null {
+  if (rawDate) {
+    const parsed = rawDate instanceof Date ? new Date(rawDate.getTime()) : new Date(rawDate);
+    if (!isNaN(parsed.getTime())) {
+      return parsed;
+    }
+  }
+
+  if (!displayDate || typeof displayDate !== 'string') {
+    return null;
+  }
+
+  const trimmed = displayDate.trim();
+  if (!trimmed) return null;
+
+  const lower = trimmed.toLowerCase();
+  const now = new Date();
+  if (lower === 'today' || lower === 'just now') {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+  if (lower === 'yesterday') {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  }
+
+  // If the string already contains a 4-digit year, parse directly
+  if (FOUR_DIGIT_YEAR_RE.test(trimmed)) {
+    const direct = new Date(trimmed);
+    return isNaN(direct.getTime()) ? null : direct;
+  }
+
+  // Require an explicit month name or M/D date format before appending fallbackYear,
+  // because V8 parses "<garbage> 2026" as Jan 1 2026.
+  if (!MONTH_NAME_OR_MD_RE.test(trimmed)) {
+    return null;
+  }
+
+  // Yearless strings such as "Oct 14" default to 2001 in JS; append fallbackYear explicitly
+  const withYear = new Date(`${trimmed} ${fallbackYear}`);
+  if (!isNaN(withYear.getTime())) {
+    return withYear;
+  }
+
+  return null;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Generates a collision-free lexicographically sortable bucket key and chart labels
+ * for daily, weekly (Sunday-start), and monthly timelines.
+ */
+export function getTimelineBucket(
+  d: Date,
+  frequency: TimelineFrequency,
+  locale: string = 'en-IN'
+): TimelineBucket {
+  if (frequency === 'daily') {
+    const key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    const label = d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+    return { key, label, fullDate: label };
+  }
+
+  if (frequency === 'weekly') {
+    const firstDayOfWeek = new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay());
+    const key = `${firstDayOfWeek.getFullYear()}-${pad2(firstDayOfWeek.getMonth() + 1)}-${pad2(
+      firstDayOfWeek.getDate()
+    )}`;
+    const weekLabel = firstDayOfWeek.toLocaleDateString(locale, {
+      month: 'short',
+      day: 'numeric',
+    });
+    return {
+      key,
+      label: weekLabel,
+      fullDate: `Week of ${weekLabel}`,
+    };
+  }
+
+  const key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+  const label = d.toLocaleDateString(locale, { month: 'short', year: '2-digit' });
+  const fullDate = d.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
+  return { key, label, fullDate };
+}
