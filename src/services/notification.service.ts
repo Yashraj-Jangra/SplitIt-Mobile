@@ -6,6 +6,7 @@ import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { authService } from './auth.service';
 import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
+import { resolveNotificationRouteFromData } from '../utils/notification-routes';
 import { THEME } from '../constants/theme';
 import { appEventEmitter } from './event-emitter';
 
@@ -567,38 +568,8 @@ export const notificationService = {
   /**
    * Resolve an internal app route from push notification payload data
    */
-  resolveNotificationRoute(data: any): string | null {
-    if (!data) return null;
-    const { type, groupId, expenseId, settlementId, ticketId, url, tab } = data;
-
-    if (url && typeof url === 'string') {
-      return url;
-    }
-    if (expenseId && groupId) {
-      return `/expenses/${expenseId}?groupId=${groupId}`;
-    }
-    if (settlementId && groupId) {
-      return `/settlements/${settlementId}?groupId=${groupId}`;
-    }
-    if (tab === 'budget' && groupId) {
-      return `/groups/${groupId}?tab=budget`;
-    }
-    if (type === 'budget_alert' || type === 'budget_exceeded' || type === 'budget_updated') {
-      if (groupId) return `/groups/${groupId}?tab=budget`;
-    }
-    if (type === 'monthly_summary') {
-      return '/(tabs)/analysis';
-    }
-    if (ticketId || type === 'support_reply') {
-      return ticketId ? `/support/${ticketId}` : '/support';
-    }
-    if (groupId) {
-      return `/groups/${groupId}`;
-    }
-    if (type === 'broadcast_announcement' || type === 'broadcast_critical') {
-      return '/notifications';
-    }
-    return null;
+  resolveNotificationRoute(data: Record<string, unknown> | null | undefined): string | null {
+    return resolveNotificationRouteFromData(data, API_BASE_URL);
   },
 
   /**

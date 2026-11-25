@@ -225,7 +225,7 @@ export default function NotificationsCenterScreen() {
         break;
 
       case 'monthly_summary':
-        router.push('/(tabs)/analysis' as any);
+        router.push('/analysis');
         break;
 
       case 'broadcast_announcement':
