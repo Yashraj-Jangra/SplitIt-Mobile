@@ -122,7 +122,7 @@ function renderEventIcon(event: HistoryEventItem) {
   }
 }
 
-function ComplexChangeDetailRow({ change }: { change: ParsedChange }) {
+const ComplexChangeDetailRow = React.memo(function ComplexChangeDetailRow({ change }: { change: ParsedChange }) {
   switch (change.type) {
     case 'changed':
       return (
@@ -159,15 +159,29 @@ function ComplexChangeDetailRow({ change }: { change: ParsedChange }) {
         </View>
       );
   }
-}
+});
 
 interface AccordionChangeItemProps {
-  change: any;
+  change: {
+    field: string;
+    from?: string;
+    to?: string;
+    type?: string;
+  };
 }
 
 const AccordionChangeItem = React.memo(function AccordionChangeItem({
   change,
 }: AccordionChangeItemProps) {
+  const isComplex =
+    (change.field === 'Payers' || change.field === 'Split') &&
+    Boolean(change.from);
+
+  // Evaluate hook unconditionally before early returns (Rules of Hooks)
+  const parsedChanges: ParsedChange[] = useMemo(() => {
+    return isComplex && change.from ? parseComplexChange(change.from) : [];
+  }, [isComplex, change.from]);
+
   if (change.type === 'added') {
     return (
       <View style={styles.changeActionRow}>
@@ -191,13 +205,6 @@ const AccordionChangeItem = React.memo(function AccordionChangeItem({
       </View>
     );
   }
-
-  const isComplex =
-    (change.field === 'Payers' || change.field === 'Split') &&
-    Boolean(change.from);
-  const parsedChanges: ParsedChange[] = useMemo(() => {
-    return isComplex ? parseComplexChange(change.from) : [];
-  }, [isComplex, change.from]);
 
   return (
     <View style={styles.changeItemBlock}>
@@ -485,13 +492,20 @@ export function GroupHistoryTab({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [expandedEvents, setExpandedEvents] = useState<Record<string, boolean>>({});
   React.useEffect(() => {
+    let isMounted = true;
     if (user) {
       setCurrentUser(user);
     } else {
-      authService.getCachedUser().then((u) => {
-        if (u) setCurrentUser(u);
-      });
+      authService
+        .getCachedUser()
+        .then((u) => {
+          if (isMounted && u) setCurrentUser(u);
+        })
+        .catch(() => {});
     }
+    return () => {
+      isMounted = false;
+    };
   }, [user]);
 
   const isAdmin = currentUser?.role === 'admin';
@@ -531,18 +545,25 @@ export function GroupHistoryTab({
       setRestoringId(event.id);
       haptics.confirm();
 
+      const actorId = currentUser?.id;
+      if (!actorId) {
+        throw new Error('Sign in required to restore items.');
+      }
+
       if (event.eventType === 'expense_deleted') {
-        await groupService.restoreExpense(event.id, currentUser?.id || 'u1');
+        await groupService.restoreExpense(event.id, actorId);
         haptics.saveSuccess();
         Alert.alert('Expense Restored', 'The expense has been successfully restored.');
       } else if (event.eventType === 'settlement_deleted') {
-        await groupService.restoreSettlement(event.id, currentUser?.id || 'u1');
+        await groupService.restoreSettlement(event.id, actorId);
         haptics.saveSuccess();
         Alert.alert('Settlement Restored', 'The settlement has been successfully restored.');
       }
       onRefresh?.();
-    } catch (err: any) {
-      Alert.alert('Restore Failed', err.message || 'Could not restore the item.');
+    } catch (err: unknown) {
+      haptics.error();
+      const message = err instanceof Error ? err.message : 'Could not restore the item.';
+      Alert.alert('Restore Failed', message);
     } finally {
       setRestoringId(null);
     }
@@ -570,8 +591,10 @@ export function GroupHistoryTab({
               haptics.saveSuccess();
               Alert.alert('Deleted', 'History event has been permanently deleted.');
               onRefresh?.();
-            } catch (err: any) {
-              Alert.alert('Delete Failed', err.message || 'Could not delete history event.');
+            } catch (err: unknown) {
+              haptics.error();
+              const message = err instanceof Error ? err.message : 'Could not delete history event.';
+              Alert.alert('Delete Failed', message);
             } finally {
               setDeletingId(null);
             }
