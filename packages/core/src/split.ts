@@ -14,26 +14,63 @@ export interface SplitResult {
 }
 
 const round2 = (n: number) => parseFloat(n.toFixed(2));
+const FLOAT_EPS = 1e-6;
+
+/**
+ * Checks whether selected percentage inputs match a canonical 2-decimal equal partition
+ * (e.g. [50, 50] or [33.33, 33.33, 33.34]) without misclassifying intentional unequal
+ * splits like [50.10, 49.90] or [50.01, 49.99].
+ */
+function isCanonicalEqualPartition(selectedPercentages: number[]): boolean {
+  const n = selectedPercentages.length;
+  if (n <= 0) return false;
+  if (n === 1) return Math.abs(selectedPercentages[0] - 100) <= TOLERANCE + FLOAT_EPS;
+
+  const totalPoints = 10000;
+  const basePoints = Math.floor(totalPoints / n);
+  const remainderPoints = totalPoints - basePoints * n;
+  const lowPct = basePoints / 100;
+  const highPct = (basePoints + 1) / 100;
+
+  let highCount = 0;
+  for (const pct of selectedPercentages) {
+    if (Math.abs(pct - lowPct) < FLOAT_EPS) {
+      continue;
+    }
+    if (remainderPoints > 0 && Math.abs(pct - highPct) < FLOAT_EPS) {
+      highCount++;
+      continue;
+    }
+    return false;
+  }
+
+  return highCount === remainderPoints;
+}
 
 /**
  * Rounds each amount to 2 decimals, then hands out the leftover pennies/cents
  * using the largest-remainder method (stable sort) so the result sums exactly to `total`.
+ * Runs in O(n log n) regardless of remainder size.
  * When fractional differences are tied, leftover pennies are allocated starting at `preferredIdx` (payer priority).
  */
 export function reconcileToTotal(amounts: number[], total: number, preferredIdx = 0): number[] {
   if (amounts.length === 0) return [];
+  const n = amounts.length;
   const rounded = amounts.map(round2);
-  const remainder = round2(total - rounded.reduce((s, a) => s + a, 0));
-  if (remainder !== 0) {
-    const pennies = Math.round(Math.abs(remainder) * 100);
-    const step = 0.01 * Math.sign(remainder);
-    const safePref = preferredIdx >= 0 && preferredIdx < amounts.length ? preferredIdx : 0;
-    
+  const totalCents = Math.round(total * 100);
+  const roundedSumCents = rounded.reduce((s, a) => s + Math.round(a * 100), 0);
+  const deltaCents = totalCents - roundedSumCents;
+
+  if (deltaCents !== 0) {
+    const pennies = Math.abs(deltaCents);
+    const sign = Math.sign(deltaCents);
+    const safePref = preferredIdx >= 0 && preferredIdx < n ? preferredIdx : 0;
+
     // Sort indices by largest fractional difference so the highest fractional share gets adjusted first.
     // When fractional differences are equal (e.g. equal split), prioritize safePref (payer priority).
     const diffs = amounts.map((a, idx) => ({
       idx,
-      diff: step > 0 ? (a - rounded[idx]) : (rounded[idx] - a),
+      diff: sign > 0 ? a - rounded[idx] : rounded[idx] - a,
     }));
     diffs.sort((a, b) => {
       const delta = b.diff - a.diff;
@@ -45,9 +82,15 @@ export function reconcileToTotal(amounts: number[], total: number, preferredIdx 
       return a.idx - b.idx;
     });
 
-    for (let i = 0; i < pennies; i++) {
-      const targetIdx = diffs[i % diffs.length].idx;
-      rounded[targetIdx] = round2(rounded[targetIdx] + step);
+    const baseAdjCents = Math.floor(pennies / n) * sign;
+    const leftover = pennies % n;
+    const adjCents = Array<number>(n).fill(baseAdjCents);
+    for (let i = 0; i < leftover; i++) {
+      adjCents[diffs[i].idx] += sign;
+    }
+
+    for (let i = 0; i < n; i++) {
+      rounded[i] = round2(rounded[i] + adjCents[i] / 100);
     }
   }
   return rounded;
@@ -159,7 +202,10 @@ export function calculateSplitPercentages(
   }
 
   if (splitType === 'by_shares') {
-    const sharesArr = selected.map((p) => Number(p.shares) || 1);
+    const sharesArr = selected.map((p) => {
+      const s = Number(p.shares);
+      return Number.isFinite(s) && s > 0 ? s : 0;
+    });
     const pcts = calculateSharesPercentages(sharesArr, preferredIdx);
     let idx = 0;
     return Object.fromEntries(
@@ -225,32 +271,47 @@ export function calculateSplitAmounts(
   const preferredIdx = payerIdx >= 0 ? payerIdx : 0;
 
   let raw: number[];
+  let shouldReconcile = true;
   if (splitType === 'by_shares') {
-    const totalShares = selected.reduce((sum, p) => sum + (Number(p.shares) || 0), 0);
-    raw = totalShares > 0
-      ? selected.map((p) => (totalAmount * (Number(p.shares) || 0)) / totalShares)
-      : Array(n).fill(0);
+    const totalShares = selected.reduce((sum, p) => {
+      const s = Number(p.shares);
+      return sum + (Number.isFinite(s) && s > 0 ? s : 0);
+    }, 0);
+    if (totalShares > 0) {
+      raw = selected.map((p) => {
+        const s = Number(p.shares);
+        return (totalAmount * (Number.isFinite(s) && s > 0 ? s : 0)) / totalShares;
+      });
+    } else {
+      raw = Array(n).fill(0);
+      shouldReconcile = false;
+    }
   } else if (splitType === 'by_percentage') {
-    const totalPct = selected.reduce((sum, p) => sum + (Number(p.percentage) || 0), 0);
-    const isNear100 = Math.abs(totalPct - 100) <= TOLERANCE;
-    const isEqualPartition =
-      isNear100 &&
-      selected.every((p) => Math.abs((Number(p.percentage) || 0) - 100 / n) <= 0.15);
+    const pctValues = selected.map((p) => {
+      const val = Number(p.percentage);
+      return Number.isFinite(val) && val > 0 ? val : 0;
+    });
+    const totalPct = pctValues.reduce((sum, v) => sum + v, 0);
+    const isNear100 = Math.abs(totalPct - 100) <= TOLERANCE + FLOAT_EPS;
 
-    if (isEqualPartition) {
+    if (!isNear100) {
+      // Mid-edit / unbalanced percentages: show proportional preview without inventing missing totalAmount
+      raw = pctValues.map((pct) => (totalAmount * pct) / 100);
+      shouldReconcile = false;
+    } else if (isCanonicalEqualPartition(pctValues)) {
       raw = Array(n).fill(totalAmount / n);
     } else {
-      raw = selected.map((p) => (totalAmount * (Number(p.percentage) || 0)) / 100);
+      raw = pctValues.map((pct) => (totalAmount * pct) / 100);
     }
   } else {
     raw = Array(n).fill(totalAmount / n);
   }
 
-  const reconciled = reconcileToTotal(raw, totalAmount, preferredIdx);
+  const resolved = shouldReconcile ? reconcileToTotal(raw, totalAmount, preferredIdx) : raw.map(round2);
   let i = 0;
   return participants.map((p) =>
     p.selected
-      ? { userId: p.userId, amountOwed: reconciled[i++] }
+      ? { userId: p.userId, amountOwed: resolved[i++] }
       : { userId: p.userId, amountOwed: 0 }
   );
 }
@@ -264,7 +325,7 @@ const TOLERANCE = 0.01;
 
 /**
  * Validates multi-payer totals and manual/percentage splits before submit.
- * Checks for non-negative values, finite numbers, and exact balances.
+ * Checks for finite positive amounts, at least one participant, and exact balances.
  * Returns null when valid.
  */
 export function validateSplit(input: {
@@ -275,6 +336,16 @@ export function validateSplit(input: {
 }): SplitValidationError | null {
   const { totalAmount, splitType, participants, multiPayerAmounts } = input;
 
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+    return {
+      field: 'participants',
+      kind: 'amounts',
+      totalOwed: 0,
+      totalAmount: Number.isFinite(totalAmount) ? totalAmount : 0,
+      message: 'Total expense amount must be greater than zero.',
+    };
+  }
+
   if (multiPayerAmounts) {
     for (const a of multiPayerAmounts) {
       const num = Number(a);
@@ -283,12 +354,21 @@ export function validateSplit(input: {
       }
     }
     const totalPaid = multiPayerAmounts.reduce((acc, a) => acc + (Number(a) || 0), 0);
-    if (Math.abs(totalPaid - totalAmount) > TOLERANCE) {
+    if (Math.abs(totalPaid - totalAmount) > TOLERANCE + FLOAT_EPS) {
       return { field: 'payers', totalPaid, totalAmount };
     }
   }
 
   const selected = participants.filter((p) => p.selected);
+  if (selected.length === 0) {
+    return {
+      field: 'participants',
+      kind: 'amounts',
+      totalOwed: 0,
+      totalAmount,
+      message: 'Select at least one participant to split the expense.',
+    };
+  }
 
   if (splitType === 'unequally') {
     for (const p of selected) {
@@ -298,7 +378,7 @@ export function validateSplit(input: {
       }
     }
     const totalOwed = selected.reduce((acc, p) => acc + (Number(p.amountOwed) || 0), 0);
-    if (Math.abs(totalOwed - totalAmount) > TOLERANCE) {
+    if (Math.abs(totalOwed - totalAmount) > TOLERANCE + FLOAT_EPS) {
       return { field: 'participants', kind: 'amounts', totalOwed, totalAmount };
     }
   }
@@ -311,7 +391,7 @@ export function validateSplit(input: {
       }
     }
     const totalPercentage = selected.reduce((acc, p) => acc + (Number(p.percentage) || 0), 0);
-    if (Math.abs(totalPercentage - 100) > TOLERANCE) {
+    if (Math.abs(totalPercentage - 100) > TOLERANCE + FLOAT_EPS) {
       return { field: 'participants', kind: 'percentage', totalPercentage };
     }
   }
