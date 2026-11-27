@@ -1,8 +1,8 @@
-import { GroupExpense, GroupBudget } from '../services/group.service';
+import type { GroupExpense, GroupBudget } from '../services/group.service';
 import { getActiveCurrencySymbol } from '../contexts/currency.context';
+import { parseExpenseDisplayDate } from './date-utils';
 
 export const getCurrencySymbol = () => getActiveCurrencySymbol();
-export const CURRENCY_SYMBOL = getActiveCurrencySymbol();
 
 export type BudgetStatus = 'healthy' | 'caution' | 'warning' | 'overbudget' | 'no_budget';
 
@@ -65,24 +65,10 @@ export interface GroupBudgetStats {
 }
 
 /**
- * Safely parse an expense date to a valid Date object.
+ * Safely parse an expense date to a valid Date object (or null if unparseable).
  */
-function parseExpenseDate(exp: GroupExpense, targetYear: number): Date {
-  if (exp.rawDate) {
-    const d = new Date(exp.rawDate);
-    if (!isNaN(d.getTime())) return d;
-  }
-
-  if (exp.date) {
-    const direct = new Date(exp.date);
-    if (!isNaN(direct.getTime()) && direct.getFullYear() > 2000) return direct;
-
-    // Handle formats like "Oct 14"
-    const withYear = new Date(`${exp.date} ${targetYear}`);
-    if (!isNaN(withYear.getTime())) return withYear;
-  }
-
-  return new Date();
+function parseExpenseDate(exp: GroupExpense, targetYear: number): Date | null {
+  return parseExpenseDisplayDate(exp.rawDate, exp.date, targetYear);
 }
 
 /**
@@ -92,7 +78,8 @@ function parseExpenseDate(exp: GroupExpense, targetYear: number): Date {
 export function calculateGroupBudgetStats(
   group: { budget?: GroupBudget; name?: string } | null | undefined,
   expenses: GroupExpense[] = [],
-  targetDate: Date = new Date()
+  targetDate: Date = new Date(),
+  currencySymbol?: string
 ): GroupBudgetStats {
   const budget: GroupBudget | undefined = group?.budget;
   const rawLimit = Number(budget?.monthlyLimit ?? budget?.totalMonthlyLimit ?? 0);
@@ -106,16 +93,29 @@ export function calculateGroupBudgetStats(
 
   // Current calendar comparison
   const now = new Date();
-  const isCurrentMonth = now.getFullYear() === targetYear && now.getMonth() === targetMonth;
+  const nowYear = now.getFullYear();
+  const nowMonth = now.getMonth();
+  const isCurrentMonth = nowYear === targetYear && nowMonth === targetMonth;
+  const isPastMonth = targetYear < nowYear || (targetYear === nowYear && targetMonth < nowMonth);
+  const isFutureMonth = targetYear > nowYear || (targetYear === nowYear && targetMonth > nowMonth);
 
   // Days calculations
   const daysInMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
-  const currentDayOfMonth = isCurrentMonth ? Math.min(now.getDate(), daysInMonth) : daysInMonth;
-  const daysRemaining = Math.max(1, daysInMonth - currentDayOfMonth + 1);
+  const currentDayOfMonth = isCurrentMonth
+    ? Math.min(now.getDate(), daysInMonth)
+    : isFutureMonth
+    ? 0
+    : daysInMonth;
+  const daysRemaining = isCurrentMonth
+    ? Math.max(1, daysInMonth - currentDayOfMonth + 1)
+    : isFutureMonth
+    ? daysInMonth
+    : 0;
 
-  // Filter expenses strictly for the specified month
+  // Filter expenses strictly for the specified month (ignore unparseable dates instead of defaulting to today)
   const monthlyExpenses = expenses.filter((e) => {
     const expDate = parseExpenseDate(e, targetYear);
+    if (!expDate) return false;
     return expDate.getFullYear() === targetYear && expDate.getMonth() === targetMonth;
   });
 
@@ -140,15 +140,20 @@ export function calculateGroupBudgetStats(
     }
   }
 
-  // Pacing calculations
-  const elapsedDays = Math.max(1, currentDayOfMonth);
-  const averageDailySpend = totalSpentThisMonth / elapsedDays;
-  const dailySafeLimit = isEnabled && remainingBudget > 0 ? remainingBudget / daysRemaining : 0;
-  const projectedMonthEndSpend = averageDailySpend * daysInMonth;
+  // Pacing calculations (future projections & exhaustion apply only to active current month)
+  const elapsedDays = isCurrentMonth ? Math.max(1, currentDayOfMonth) : daysInMonth;
+  const averageDailySpend = isFutureMonth ? 0 : totalSpentThisMonth / Math.max(1, elapsedDays);
+  const dailySafeLimit =
+    isEnabled && remainingBudget > 0 && daysRemaining > 0 ? remainingBudget / daysRemaining : 0;
+  const projectedMonthEndSpend = isFutureMonth
+    ? totalSpentThisMonth
+    : isPastMonth
+    ? totalSpentThisMonth
+    : averageDailySpend * daysInMonth;
   const projectedVariance = isEnabled ? projectedMonthEndSpend - monthlyLimit : 0;
 
   let predictedExhaustionDay: number | null = null;
-  if (isEnabled && averageDailySpend > 0 && totalSpentThisMonth < monthlyLimit) {
+  if (isCurrentMonth && isEnabled && averageDailySpend > 0 && totalSpentThisMonth < monthlyLimit) {
     const estimatedDaysUntilCap = remainingBudget / averageDailySpend;
     const estDay = Math.round(currentDayOfMonth + estimatedDaysUntilCap);
     if (estDay <= daysInMonth) {
@@ -159,7 +164,11 @@ export function calculateGroupBudgetStats(
   // Category breakdowns
   const catMap: Record<string, { amount: number; count: number }> = {};
   monthlyExpenses.forEach((exp) => {
-    const cat = exp.category?.master || exp.category?.sub || 'Other';
+    const rawCat = exp.category as unknown;
+    const cat =
+      typeof rawCat === 'string' && rawCat.trim()
+        ? rawCat.trim()
+        : exp.category?.master || exp.category?.sub || 'Other';
     if (!catMap[cat]) {
       catMap[cat] = { amount: 0, count: 0 };
     }
@@ -169,7 +178,9 @@ export function calculateGroupBudgetStats(
 
   const categoryBreakdowns: CategorySpend[] = Object.entries(catMap)
     .map(([category, { amount, count }]) => {
-      const allocatedLimit = budget?.categoryLimits?.[category];
+      const allocatedLimit =
+        budget?.categoryLimits?.[category] ??
+        (category === 'Uncategorized' ? budget?.categoryLimits?.['Other'] : undefined);
       const isOverLimit = !!(allocatedLimit && allocatedLimit > 0 && amount > allocatedLimit);
       return {
         category,
@@ -238,6 +249,7 @@ export function calculateGroupBudgetStats(
     categoryBreakdowns,
     monthName,
     topSpenders,
+    currencySymbol,
   });
 
   return {
@@ -285,9 +297,10 @@ export function generateSmartSuggestions(params: {
   categoryBreakdowns: CategorySpend[];
   monthName: string;
   topSpenders: TopSpender[];
+  currencySymbol?: string;
 }): SmartSuggestion[] {
   const list: SmartSuggestion[] = [];
-  const sym = getActiveCurrencySymbol();
+  const sym = params.currencySymbol || getActiveCurrencySymbol();
 
   if (!params.isEnabled) {
     list.push({
@@ -324,8 +337,8 @@ export function generateSmartSuggestions(params: {
       tag: 'Pacing Warning',
     });
   }
-  // 3. Healthy Pacing / Projected Surplus
-  else if (params.status === 'healthy' && params.projectedVariance < 0) {
+  // 3. Healthy Pacing / Projected Surplus (active/future months only)
+  else if (params.daysRemaining > 0 && params.status === 'healthy' && params.projectedVariance < 0) {
     const projectedSavings = Math.abs(params.projectedVariance);
     list.push({
       id: 'healthy-pacing',
