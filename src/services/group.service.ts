@@ -6,6 +6,9 @@ import { demoService } from './demo.service';
 import { settingsService, FALLBACK_GROUP_COVER_IMAGES } from './settings.service';
 import { storageService, STORAGE_KEYS } from './storage.service';
 import { THEME } from '../constants/theme';
+import { getActiveCurrencySymbol } from '../contexts/currency.context';
+import { safeValidDate } from '../utils/date-utils';
+import { buildSummaryExpenseDetail } from '../utils/expense-normalize';
 import { GroupSettlementItem } from './settlement.service';
 import { appEventEmitter } from './event-emitter';
 
@@ -49,6 +52,9 @@ export interface GroupExpense {
   netAmount?: number;
   payers?: any[];
   participants?: any[];
+  splitType?: string;
+  notes?: string;
+  receiptImageUrl?: string;
 }
 
 export interface SimplifiedDebt {
@@ -702,8 +708,7 @@ export const groupService = {
                   userShareStatus = 'not_involved';
                 }
 
-                const rawParsed = e.date ? new Date(e.date) : (e.createdAt ? new Date(e.createdAt) : new Date());
-                const validDate = isNaN(rawParsed.getTime()) ? new Date() : rawParsed;
+                const validDate = safeValidDate(e.date, e.createdAt);
                 const formattedDate = validDate.toLocaleDateString('en-IN', {
                   month: 'short',
                   day: 'numeric',
@@ -735,6 +740,9 @@ export const groupService = {
                   netAmount: net,
                   payers: e.payers,
                   participants: e.participants,
+                  splitType: e.splitType || undefined,
+                  notes: e.notes || undefined,
+                  receiptImageUrl: e.receiptImageUrl || undefined,
                 };
               })
             : [];
@@ -834,7 +842,7 @@ export const groupService = {
                     ? `${s.paidTo.firstName} ${s.paidTo.lastName || ''}`.trim()
                     : s.paidTo?.name || s.payeeName || 'Member';
 
-                const rawDate = s.date ? new Date(s.date) : new Date();
+                const rawDate = safeValidDate(s.date, s.createdAt);
                 const formattedDate = rawDate.toLocaleDateString('en-IN', {
                   month: 'short',
                   day: 'numeric',
@@ -894,61 +902,81 @@ export const groupService = {
           _groupDetailsMap.set(groupId, detailResult);
           await storageService.setItem(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUserId), detailResult);
 
-          // Proactively warm each expense's detail cache in persistent storage
-          for (const exp of expenses) {
-            await storageService.setItem(STORAGE_KEYS.EXPENSE_DETAIL(exp.id, currentUserId), {
-              id: exp.id,
-              title: exp.title,
-              amount: exp.amount,
-              currency: exp.currency,
-              date: exp.date,
-              paidById: exp.paidById,
-              paidByName: exp.paidByName,
-              category: exp.category,
-              payers: exp.payers,
-              participants: exp.participants,
-              groupId: groupData.id,
-              groupName: groupData.name || 'Group',
-              rawDate: new Date().toISOString(),
-              splitType: 'equally',
-              creator: {
-                id: exp.paidById || 'creator',
-                name: exp.paidByName || 'Member',
-              },
-              logs: [],
-            });
-          }
+          // Proactively warm absent detail caches without overwriting full fetched records
+          const activeSym = getActiveCurrencySymbol();
+          await Promise.all([
+            ...expenses.map(async (exp) => {
+              const cacheKey = STORAGE_KEYS.EXPENSE_DETAIL(exp.id, currentUserId);
+              const existing = await storageService.getItem(cacheKey);
+              if (existing) return;
 
-          // Proactively warm each settlement's detail cache in persistent storage
-          for (const stl of settlements) {
-            await storageService.setItem(STORAGE_KEYS.SETTLEMENT_DETAIL(stl.id, currentUserId), {
-              id: stl.id,
-              groupId: stl.groupId,
-              groupName: groupData.name || 'Group',
-              amount: stl.amount,
-              currency: stl.currency || 'INR',
-              date: stl.date,
-              rawDate: stl.rawDate,
-              createdAt: stl.createdAt,
-              method: stl.method,
-              notes: stl.notes,
-              payer: {
-                id: stl.payerId,
-                name: stl.payerName,
-                avatarUrl: stl.payerAvatarUrl,
-              },
-              payee: {
-                id: stl.payeeId,
-                name: stl.payeeName,
-                avatarUrl: stl.payeeAvatarUrl,
-              },
-              recordedBy: {
-                id: stl.payerId,
-                name: stl.payerName,
-              },
-              logs: [],
-            });
-          }
+              await storageService.setItem(
+                cacheKey,
+                buildSummaryExpenseDetail({
+                  id: exp.id,
+                  groupId: groupData.id,
+                  groupName: groupData.name || 'Group',
+                  title: exp.title,
+                  amount: exp.amount,
+                  currency: exp.currency,
+                  date: exp.date,
+                  rawDate: exp.rawDate,
+                  splitType: exp.splitType,
+                  notes: exp.notes,
+                  receiptImageUrl: exp.receiptImageUrl,
+                  category: exp.category,
+                  paidById: exp.paidById,
+                  paidByName: exp.paidByName,
+                  rawPayers: exp.payers,
+                  rawParticipants: exp.participants,
+                  currentUserId,
+                  currencySymbol: activeSym,
+                })
+              );
+            }),
+            ...settlements.map(async (stl) => {
+              const cacheKey = STORAGE_KEYS.SETTLEMENT_DETAIL(stl.id, currentUserId);
+              const existing = await storageService.getItem(cacheKey);
+              if (existing) return;
+
+              await storageService.setItem(cacheKey, {
+                id: stl.id,
+                groupId: stl.groupId,
+                groupName: groupData.name || 'Group',
+                amount: stl.amount,
+                currency: stl.currency || 'INR',
+                date: stl.date,
+                rawDate: stl.rawDate,
+                createdAt: stl.createdAt,
+                method: stl.method,
+                notes: stl.notes,
+                payer: {
+                  id: stl.payerId,
+                  name: stl.payerName,
+                  avatarUrl: stl.payerAvatarUrl,
+                },
+                payee: {
+                  id: stl.payeeId,
+                  name: stl.payeeName,
+                  avatarUrl: stl.payeeAvatarUrl,
+                },
+                recordedBy: {
+                  id: stl.payerId,
+                  name: stl.payerName,
+                },
+                logs: [
+                  {
+                    id: `log_init_${stl.id}`,
+                    type: 'settlement_created',
+                    actorName: stl.payerName,
+                    timestamp: stl.date,
+                    timeAgo: stl.date,
+                    description: `Settlement recorded: ${stl.payerName} paid ${stl.payeeName} ${activeSym}${Number(stl.amount || 0).toFixed(2)}.`,
+                  },
+                ],
+              });
+            }),
+          ]);
 
           return detailResult;
         }
@@ -1000,7 +1028,7 @@ export const groupService = {
       history: [],
     };
 
-    _groupDetailsMap.set(groupId, fallbackResult);
+    // Return best-effort offline summary without poisoning in-memory cache with empty expenses/settlements
     return fallbackResult;
   },
 

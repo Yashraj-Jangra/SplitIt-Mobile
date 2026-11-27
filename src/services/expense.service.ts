@@ -9,6 +9,12 @@ import { storageService, STORAGE_KEYS } from './storage.service';
 import { getActiveCurrencySymbol } from '../contexts/currency.context';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { appEventEmitter } from './event-emitter';
+import { safeValidDate } from '../utils/date-utils';
+import {
+  normalizeDetailPayers,
+  normalizeDetailParticipants,
+  buildSummaryExpenseDetail,
+} from '../utils/expense-normalize';
 
 export interface CreateExpensePayload {
   groupId: string;
@@ -42,6 +48,9 @@ export interface UserTransactionItem {
   category: string;
   masterCategory: string;
   paidByName: string;
+  splitType?: string;
+  notes?: string;
+  receiptImageUrl?: string;
 }
 
 export interface ExpenseHistoryLog {
@@ -104,6 +113,8 @@ export interface ExpenseDetailModel {
     avatarUrl?: string;
     amountOwed: number;
     isCurrentUser: boolean;
+    shares?: number;
+    percentage?: number;
   }>;
   creator: {
     id: string;
@@ -310,7 +321,7 @@ export const expenseService = {
           userShareStatus = 'not_involved';
         }
 
-        const rawDate = e.date ? new Date(e.date) : new Date();
+        const rawDate = safeValidDate(e.date, e.createdAt);
         const formattedDate = rawDate.toLocaleDateString('en-IN', {
           month: 'short',
           day: 'numeric',
@@ -341,6 +352,9 @@ export const expenseService = {
           category: subCategory,
           masterCategory,
           paidByName: payerName,
+          splitType: e.splitType || undefined,
+          notes: e.notes || undefined,
+          receiptImageUrl: e.receiptImageUrl || undefined,
         };
       });
 
@@ -360,49 +374,40 @@ export const expenseService = {
         return [];
       }
 
-      // Pre-warm individual expense detail caches if payers and participants exist
-      for (const item of mapped) {
-        if (item.payers && item.participants && item.payers.length > 0) {
-          const existing = await storageService.getItem<ExpenseDetailModel>(STORAGE_KEYS.EXPENSE_DETAIL(item.id, currentUserId));
-          if (!existing) {
-            await storageService.setItem(STORAGE_KEYS.EXPENSE_DETAIL(item.id, currentUserId), {
-              id: item.id,
-              groupId: item.groupId,
-              groupName: item.groupName,
-              title: item.title,
-              amount: item.amount,
-              currency: item.currency || 'INR',
-              date: item.date,
-              rawDate: new Date().toISOString(),
-              category: {
-                master: item.masterCategory,
-                sub: item.category,
-              },
-              splitType: 'equally',
-              paidById: item.payers[0]?.user?.uid || item.payers[0]?.userId || '',
-              paidByName: item.paidByName,
-              payers: item.payers.map((p: any) => ({
-                userId: p.user?.uid || p.userId || '',
-                name: (p.user?.firstName ? `${p.user.firstName} ${p.user.lastName || ''}`.trim() : (p.user?.name || (p.name && p.name !== 'undefined' ? p.name : ((p.user?.uid || p.userId) === currentUserId ? 'You' : 'Member')))),
-                avatarUrl: p.user?.avatarUrl,
-                amount: Number(p.amount || 0),
-              })),
-              participants: item.participants.map((p: any) => ({
-                userId: p.user?.uid || p.userId || '',
-                name: (p.user?.firstName ? `${p.user.firstName} ${p.user.lastName || ''}`.trim() : (p.user?.name || (p.name && p.name !== 'undefined' ? p.name : ((p.user?.uid || p.userId) === currentUserId ? 'You' : 'Member')))),
-                avatarUrl: p.user?.avatarUrl,
-                amountOwed: Number(p.amountOwed || 0),
-                isCurrentUser: (p.user?.uid || p.userId) === currentUserId,
-              })),
-              creator: {
-                id: item.payers[0]?.user?.uid || item.payers[0]?.userId || '',
-                name: item.paidByName,
-              },
-              logs: [],
-            });
-          }
-        }
-      }
+      // Pre-warm individual expense detail caches only when not already stored (preserve true dates, splitType & full logs)
+      const activeSym = getActiveCurrencySymbol();
+      await Promise.all(
+        mapped.map(async (item) => {
+          if (!item.payers || !item.participants || item.payers.length === 0) return;
+          const cacheKey = STORAGE_KEYS.EXPENSE_DETAIL(item.id, currentUserId);
+          const existing = await storageService.getItem<ExpenseDetailModel>(cacheKey);
+          if (existing) return;
+
+          const warmDetail: ExpenseDetailModel = buildSummaryExpenseDetail({
+            id: item.id,
+            groupId: item.groupId,
+            groupName: item.groupName,
+            title: item.title,
+            amount: item.amount,
+            currency: item.currency || 'INR',
+            date: item.date,
+            rawDate: item.rawDate,
+            splitType: item.splitType,
+            notes: item.notes,
+            receiptImageUrl: item.receiptImageUrl,
+            category: {
+              master: item.masterCategory,
+              sub: item.category,
+            },
+            paidByName: item.paidByName,
+            rawPayers: item.payers,
+            rawParticipants: item.participants,
+            currentUserId,
+            currencySymbol: activeSym,
+          });
+          await storageService.setItem(cacheKey, warmDetail);
+        })
+      );
 
       return mapped;
     } catch {
@@ -419,7 +424,7 @@ export const expenseService = {
   /**
    * Fetch complete expense details including payers, participant breakdown tree, receipt, and audit logs.
    */
-  async getExpenseDetails(expenseId: string, groupId?: string): Promise<ExpenseDetailModel> {
+  async getExpenseDetails(expenseId: string, groupId?: string): Promise<ExpenseDetailModel | null> {
     const token = await authService.getToken();
     const currentUser = await authService.getCachedUser();
     const currentUserId = currentUser?.id || 'u1';
@@ -461,17 +466,7 @@ export const expenseService = {
             }
           }
 
-          const payers = (e.payers || []).map((p: any) => {
-            const uid = p.user?.uid || p.user?.id || p.userId || p.id || 'u';
-            const rawName = p.name || p.user?.name || (p.user?.firstName ? `${p.user.firstName} ${p.user.lastName || ''}`.trim() : undefined);
-            const name = rawName && rawName !== 'undefined' ? rawName : (uid === currentUserId ? 'You' : 'Member');
-            return {
-              userId: uid,
-              name,
-              avatarUrl: p.user?.avatarUrl || p.avatarUrl,
-              amount: typeof p.amount === 'number' && !isNaN(p.amount) ? p.amount : Number(p.amount || 0),
-            };
-          });
+          const payers = normalizeDetailPayers(e.payers, currentUserId);
 
           const primaryPayer = payers[0] || {
             userId: e.expenseCreatorId || currentUserId,
@@ -482,21 +477,25 @@ export const expenseService = {
             amount: Number(e.amount || 0),
           };
 
-          const participants = (e.participants || []).map((p: any) => {
-            const uid = p.user?.uid || p.user?.id || p.userId || p.id || 'u';
-            const rawName = p.name || p.user?.name || (p.user?.firstName ? `${p.user.firstName} ${p.user.lastName || ''}`.trim() : undefined);
-            const name = rawName && rawName !== 'undefined' ? rawName : (uid === currentUserId ? 'You' : 'Member');
-            return {
-              userId: uid,
-              name,
-              avatarUrl: p.user?.avatarUrl || p.avatarUrl,
-              amountOwed: typeof p.amountOwed === 'number' && !isNaN(p.amountOwed) ? p.amountOwed : Number(p.amountOwed || 0),
-              isCurrentUser: uid === currentUserId,
-            };
+          const participants = normalizeDetailParticipants(e.participants, currentUserId);
+
+          // Filter history entries to this expenseId when expense metadata is present on the event
+          const targetId = String(expenseId);
+          const filteredHistory = (Array.isArray(historyList) ? historyList : []).filter((h: any) => {
+            const hExpId = h.data?.expenseId ? String(h.data.expenseId) : '';
+            const hNewId = h.data?.newExpenseId ? String(h.data.newExpenseId) : '';
+            const hOrigId = h.data?.originalExpenseId ? String(h.data.originalExpenseId) : '';
+            if (hExpId || hNewId || hOrigId) {
+              return hExpId === targetId || hNewId === targetId || hOrigId === targetId;
+            }
+            if (h.eventType && String(h.eventType).startsWith('settlement_')) {
+              return false;
+            }
+            return true;
           });
 
           // Parse history audit logs
-          const parsedLogs: ExpenseHistoryLog[] = (Array.isArray(historyList) ? historyList : []).map((h: any) => {
+          const parsedLogs: ExpenseHistoryLog[] = filteredHistory.map((h: any) => {
             const rawChanges = h.data?.changes || [];
             const changesList: any[] = [];
 
@@ -560,7 +559,7 @@ export const expenseService = {
               }
             }
 
-            const rawTs = h.createdAt || h.timestamp ? new Date(h.createdAt || h.timestamp) : new Date();
+            const rawTs = safeValidDate(h.createdAt || h.timestamp);
             return {
               id: h.id || `log_${Math.random()}`,
               type: h.type || h.eventType || 'expense_updated',
@@ -583,7 +582,7 @@ export const expenseService = {
           // Add creator log only if not already present in parsed history logs
           const hasCreatedLog = parsedLogs.some((l) => l.type === 'expense_created');
           if (!hasCreatedLog) {
-            const createdDate = e.createdAt ? new Date(e.createdAt) : (e.date ? new Date(e.date) : new Date());
+            const createdDate = safeValidDate(e.createdAt, e.date);
             parsedLogs.push({
               id: `created_${e.id}`,
               type: 'expense_created',
@@ -619,7 +618,7 @@ export const expenseService = {
             }
           }
 
-          const dateObj = e.date ? new Date(e.date) : new Date();
+          const dateObj = safeValidDate(e.date, e.createdAt);
           const subCategory = typeof e.category === 'string' ? e.category : e.category?.sub || 'Other';
           const masterCategory =
             e.masterCategory ||
@@ -687,63 +686,41 @@ export const expenseService = {
         const matchedExpense = groupDetails.expenses?.find((x) => x.id === expenseId);
         if (matchedExpense) {
           const defaultAmount = matchedExpense.amount;
-          const numMembers = Math.max(1, groupDetails.members.length);
-          const share = Math.round(defaultAmount / numMembers);
-          const comments = _commentsCache.get(expenseId) || [];
-
-          const matchedResult: ExpenseDetailModel = {
+          const activeSym = getActiveCurrencySymbol();
+          const hasRawParticipants = Array.isArray(matchedExpense.participants) && matchedExpense.participants.length > 0;
+          const summaryModel = buildSummaryExpenseDetail({
             id: expenseId,
             groupId,
             groupName: groupDetails.name,
             title: matchedExpense.title,
             amount: defaultAmount,
-            currency: 'INR',
+            currency: matchedExpense.currency || 'INR',
             date: matchedExpense.date,
-            rawDate: new Date().toISOString(),
-            createdAt: new Date().toISOString(),
+            rawDate: matchedExpense.rawDate,
+            splitType: matchedExpense.splitType || 'equally',
+            notes: matchedExpense.notes,
+            receiptImageUrl: matchedExpense.receiptImageUrl,
             category: matchedExpense.category,
-            splitType: 'equally',
-            notes: undefined,
-            receiptImageUrl: undefined,
             paidById: matchedExpense.paidById,
             paidByName: matchedExpense.paidByName,
+            rawPayers: matchedExpense.payers,
+            rawParticipants: hasRawParticipants
+              ? matchedExpense.participants
+              : (groupDetails.members || []).map((m) => ({
+                  userId: m.id,
+                  name: m.name,
+                  avatarUrl: m.avatarUrl,
+                  amountOwed: Number((defaultAmount / Math.max(1, groupDetails.members.length)).toFixed(2)),
+                })),
+            currentUserId,
+            currencySymbol: activeSym,
+          });
+          const comments = _commentsCache.get(expenseId) || [];
+          const matchedResult: ExpenseDetailModel = {
+            ...summaryModel,
             paidByAvatar: groupDetails.members.find((m) => m.id === matchedExpense.paidById)?.avatarUrl,
-            payers: [
-              {
-                userId: matchedExpense.paidById || 'payer',
-                name: matchedExpense.paidByName && matchedExpense.paidByName !== 'undefined' ? matchedExpense.paidByName : 'Member',
-                avatarUrl: groupDetails.members?.find((m) => m.id === matchedExpense.paidById)?.avatarUrl,
-                amount: typeof defaultAmount === 'number' && !isNaN(defaultAmount) ? defaultAmount : 0,
-              },
-            ],
-            participants: (groupDetails.members || []).map((m) => {
-              const mName = m.name && m.name !== 'undefined' ? m.name : (m.id === currentUserId ? 'You' : 'Member');
-              return {
-                userId: m.id,
-                name: mName,
-                avatarUrl: m.avatarUrl,
-                amountOwed: share,
-                isCurrentUser: m.id === currentUserId,
-              };
-            }),
-            creator: {
-              id: matchedExpense.paidById,
-              name: matchedExpense.paidByName,
-              avatarUrl: groupDetails.members.find((m) => m.id === matchedExpense.paidById)?.avatarUrl,
-            },
-            logs: [
-              {
-                id: `log_init_${expenseId}`,
-                type: 'expense_created',
-                actorName: matchedExpense.paidByName,
-                timestamp: matchedExpense.date,
-                timeAgo: matchedExpense.date,
-                description: `Created expense "${matchedExpense.title}" in ${groupDetails.name}`,
-              },
-              ...comments,
-            ],
+            logs: deduplicateExpenseLogs([...summaryModel.logs, ...comments]),
           };
-          _cachedExpenseDetailsMap.set(expenseId, matchedResult);
           return matchedResult;
         }
       } catch {
@@ -751,63 +728,8 @@ export const expenseService = {
       }
     }
 
-    // Dynamic Generic Fallback (never hardcode fake "Dinner 450 MOHIT Y." records)
-    const defaultAmount = 0;
-    const comments = _commentsCache.get(expenseId) || [];
-
-    const genericFallback: ExpenseDetailModel = {
-      id: expenseId,
-      groupId: groupId || '',
-      groupName: 'Group Expense',
-      title: 'Expense Details',
-      amount: defaultAmount,
-      currency: 'INR',
-      date: 'Today',
-      rawDate: new Date().toISOString(),
-      createdAt: new Date().toISOString(),
-      category: {
-        master: 'Uncategorized',
-        sub: 'Other',
-      },
-      splitType: 'equally',
-      notes: undefined,
-      receiptImageUrl: undefined,
-      paidById: currentUserId,
-      paidByName: 'You',
-      payers: [
-        {
-          userId: currentUserId,
-          name: 'You',
-          amount: defaultAmount,
-        },
-      ],
-      participants: [
-        {
-          userId: currentUserId,
-          name: 'You',
-          amountOwed: defaultAmount,
-          isCurrentUser: true,
-        },
-      ],
-      creator: {
-        id: currentUserId,
-        name: 'You',
-      },
-      logs: [
-        {
-          id: `log_init_${expenseId}`,
-          type: 'expense_created',
-          actorName: 'You',
-          timestamp: 'Today',
-          timeAgo: 'Just now',
-          description: 'Recorded expense',
-        },
-        ...comments,
-      ],
-    };
-
-    _cachedExpenseDetailsMap.set(expenseId, genericFallback);
-    return genericFallback;
+    // Do not poison in-memory caches with fabricated ₹0 placeholder details when offline/missing
+    return null;
   },
 
   /**

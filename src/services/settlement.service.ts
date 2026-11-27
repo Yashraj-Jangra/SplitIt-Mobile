@@ -5,6 +5,7 @@ import { expenseService, ExpenseHistoryLog, deduplicateExpenseLogs } from './exp
 import { balanceService } from './balance.service';
 import { getActiveCurrencySymbol } from '../contexts/currency.context';
 import { appEventEmitter } from './event-emitter';
+import { safeValidDate } from '../utils/date-utils';
 
 export interface RecordSettlementParams {
   groupId: string;
@@ -138,7 +139,7 @@ export const settlementService = {
                   ? `${s.paidTo.firstName} ${s.paidTo.lastName || ''}`.trim()
                   : s.paidTo?.name || s.payeeName || 'Member';
 
-              const rawDate = s.date ? new Date(s.date) : new Date();
+              const rawDate = safeValidDate(s.date, s.createdAt);
               const formattedDate = rawDate.toLocaleDateString('en-IN', {
                 month: 'short',
                 day: 'numeric',
@@ -214,7 +215,7 @@ export const settlementService = {
                   ? `${s.paidTo.firstName} ${s.paidTo.lastName || ''}`.trim()
                   : s.paidTo?.name || s.payeeName || 'Member';
 
-              const rawDate = s.date ? new Date(s.date) : new Date();
+              const rawDate = safeValidDate(s.date, s.createdAt);
               const formattedDate = rawDate.toLocaleDateString('en-IN', {
                 month: 'short',
                 day: 'numeric',
@@ -322,7 +323,7 @@ export const settlementService = {
               }
             }
 
-            const rawDate = found.date ? new Date(found.date) : new Date();
+            const rawDate = safeValidDate(found.date, found.createdAt);
             const payerId = found.paidBy?.uid || found.paidBy?.id || found.paidById || '';
             const payeeId = found.paidTo?.uid || found.paidTo?.id || found.paidToId || '';
 
@@ -366,7 +367,7 @@ export const settlementService = {
                 });
               }
 
-              const rawTs = h.timestamp || h.createdAt ? new Date(h.timestamp || h.createdAt) : new Date();
+              const rawTs = safeValidDate(h.timestamp || h.createdAt);
               return {
                 id: h.id || `log_${Math.random()}`,
                 type: h.eventType || h.type,
@@ -391,9 +392,7 @@ export const settlementService = {
               (l) => l.type === 'settlement_created' || l.type === 'expense_created'
             );
             if (!hasCreatedLog) {
-              const createdDate = found.createdAt
-                ? new Date(found.createdAt)
-                : (found.date ? new Date(found.date) : new Date());
+              const createdDate = safeValidDate(found.createdAt, found.date);
               parsedLogs.push({
                 id: `created_${settlementId}`,
                 type: 'settlement_created',

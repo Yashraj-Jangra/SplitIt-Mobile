@@ -68,6 +68,25 @@ function pad2(n: number): string {
 }
 
 /**
+ * Safely coerces an arbitrary date input (plus optional secondary fallback) into a valid Date.
+ * Prevents `RangeError: Invalid time value` when calling `.toISOString()`.
+ */
+export function safeValidDate(
+  primary?: string | Date | number | null,
+  secondary?: string | Date | number | null
+): Date {
+  if (primary !== null && primary !== undefined && primary !== '') {
+    const d = primary instanceof Date ? new Date(primary.getTime()) : new Date(primary);
+    if (!isNaN(d.getTime())) return d;
+  }
+  if (secondary !== null && secondary !== undefined && secondary !== '') {
+    const d = secondary instanceof Date ? new Date(secondary.getTime()) : new Date(secondary);
+    if (!isNaN(d.getTime())) return d;
+  }
+  return new Date();
+}
+
+/**
  * Generates a collision-free lexicographically sortable bucket key and chart labels
  * for daily, weekly (Sunday-start), and monthly timelines.
  */

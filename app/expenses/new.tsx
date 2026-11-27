@@ -45,6 +45,7 @@ import { authService } from '../../src/services/auth.service';
 import { settingsService } from '../../src/services/settings.service';
 import { appEventEmitter } from '../../src/services/event-emitter';
 import { CategoryIcon } from '../../src/utils/category-icons';
+import { parseExpenseDisplayDate } from '../../src/utils/date-utils';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { PayerSelectModal, MultiPayerEntry } from '../../src/components/expenses/PayerSelectModal';
 import { PrimaryActionButton } from '@/components/common/PrimaryActionButton';
@@ -399,12 +400,12 @@ export default function NewExpenseModal() {
 
         if (isEditMode && expenseId) {
           setIsLoadingExisting(true);
-          // Try fast cache hydration first
-          const cached = await expenseService.getCachedExpenseDetails(expenseId);
-          let exp = cached;
-          if (!exp) {
-            exp = await expenseService.getExpenseDetails(expenseId, params.groupId);
-          }
+          // Revalidate authoritative server details first so split ratios, dates & receipts aren't hydrated from stale summary caches
+          const [fresh, cached] = await Promise.all([
+            expenseService.getExpenseDetails(expenseId, params.groupId),
+            expenseService.getCachedExpenseDetails(expenseId),
+          ]);
+          const exp = fresh || cached;
 
           if (exp && isMounted) {
             const targetGroupId = exp.groupId || params.groupId || '';
@@ -416,10 +417,8 @@ export default function NewExpenseModal() {
             if (exp.notes) setShowNotesInput(true);
             if (exp.receiptImageUrl) setReceiptImageUrl(exp.receiptImageUrl);
 
-            if (exp.rawDate || exp.date) {
-              const parsedDate = new Date(exp.rawDate || exp.date);
-              if (!isNaN(parsedDate.getTime())) setExpenseDate(parsedDate);
-            }
+            const parsedDate = parseExpenseDisplayDate(exp.rawDate, exp.date);
+            if (parsedDate) setExpenseDate(parsedDate);
 
             const rawSub = exp.category?.sub || 'Other';
             const subCat = rawSub.toLowerCase() === 'others' ? 'Other' : rawSub;
@@ -458,6 +457,12 @@ export default function NewExpenseModal() {
 
             const mappedParticipants: SplitParticipantItem[] = groupMemberList.map((m) => {
               const matched = exp.participants.find((p) => p.userId === m.id);
+              const inferredPct =
+                matched?.percentage !== undefined
+                  ? matched.percentage
+                  : normSplit === 'by_percentage' && exp.amount > 0 && matched
+                  ? parseFloat(((matched.amountOwed / exp.amount) * 100).toFixed(2))
+                  : 0;
               return {
                 id: m.id,
                 name: m.name,
@@ -465,8 +470,8 @@ export default function NewExpenseModal() {
                   m.avatarUrl ||
                   'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=120&auto=format&fit=crop',
                 selected: !!matched,
-                shares: 1,
-                percentage: 0,
+                shares: matched?.shares && matched.shares > 0 ? matched.shares : 1,
+                percentage: inferredPct,
                 exactAmount: matched?.amountOwed || 0,
               };
             });
@@ -500,9 +505,7 @@ export default function NewExpenseModal() {
               category: subCat,
               masterCategory: masterCat,
               notes: exp.notes || '',
-              date: (exp.rawDate || exp.date)
-                ? new Date(exp.rawDate || exp.date).toDateString()
-                : new Date().toDateString(),
+              date: (parsedDate || new Date()).toDateString(),
               groupId: targetGroupId,
               payerType: pType,
               singlePayerId: sPayerId,
