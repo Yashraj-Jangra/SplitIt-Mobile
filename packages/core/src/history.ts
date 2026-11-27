@@ -145,8 +145,8 @@ export function diffSplitParticipants(
       continue;
     }
 
-    // Changed participant amount (only if actually changed by > 1 cent/paisa)
-    if (Math.abs(oldVal - newVal) > 0.01) {
+    // Changed participant amount (only if actually changed by >= 1 cent/paisa)
+    if (Math.round(oldVal * 100) !== Math.round(newVal * 100)) {
       diffs.push(`changed ${name}'s share from ${currencySymbol}${oldVal.toFixed(2)} to ${currencySymbol}${newVal.toFixed(2)}`);
     }
   }
@@ -220,8 +220,8 @@ export function diffPayers(
       continue;
     }
 
-    // Changed payer amount (only if actually changed by > 1 cent/paisa)
-    if (Math.abs(oldVal - newVal) > 0.01) {
+    // Changed payer amount (only if actually changed by >= 1 cent/paisa)
+    if (Math.round(oldVal * 100) !== Math.round(newVal * 100)) {
       diffs.push(`changed ${name}'s payment from ${currencySymbol}${oldVal.toFixed(2)} to ${currencySymbol}${newVal.toFixed(2)}`);
     }
   }
