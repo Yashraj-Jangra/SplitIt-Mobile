@@ -183,6 +183,7 @@ export default function GroupDetailScreen() {
         setIsCoverModalOpen(false);
         return;
       }
+      const previousCover = group.coverImageUrl;
       haptics.tap();
       setIsUpdatingCover(true);
 
@@ -196,7 +197,8 @@ export default function GroupDetailScreen() {
           haptics.saveSuccess();
         }
       } catch {
-        // Handled gracefully
+        haptics.error();
+        setGroup((prev) => (prev ? { ...prev, coverImageUrl: previousCover } : null));
       } finally {
         setIsUpdatingCover(false);
         setIsCoverModalOpen(false);

@@ -1076,9 +1076,6 @@ export const groupService = {
     const currentUser = await authService.getCachedUser();
     const currentUserId = currentUser?.id || '';
 
-    // Permanently dismiss demo mode whenever a user creates a group
-    await demoService.dismissDemoMode(currentUserId);
-
     const resolvedMemberIds = Array.from(
       new Set([currentUserId, ...(data.memberIds || [])].filter(Boolean))
     );
@@ -1096,6 +1093,10 @@ export const groupService = {
 
     try {
       const token = await authService.getToken();
+      if (!token) {
+        return { success: false, id: '', error: 'You must be signed in to create a group.' };
+      }
+
       const res = await fetch(`${API_BASE_URL}/api/groups`, {
         method: 'POST',
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
@@ -1104,6 +1105,7 @@ export const groupService = {
 
       if (res.ok) {
         const result = await res.json();
+        await demoService.dismissDemoMode(currentUserId);
         // Clear cached groups so next fetch reloads authoritatively from server
         this.invalidateCache();
         await storageService.removeItem(STORAGE_KEYS.GROUPS(currentUserId));
@@ -1114,25 +1116,12 @@ export const groupService = {
         const message = errData.error || `Server returned ${res.status}`;
         return { success: false, id: '', error: message };
       }
-    } catch (err: any) {
-      // Offline fallback only when network completely unreachable
-      const newId = `grp_${Date.now()}`;
-      const newGroup: GroupListItem = {
-        id: newId,
-        name: data.name,
-        description: data.description || `Created group in ${data.category || 'General'}`,
-        categoryIcon: data.category === 'Travel' ? 'Plane' : (data.category === 'Home' ? 'Home' : 'Users'),
-        membersCount: resolvedMemberIds.length,
-        members: [
-          { id: currentUserId || 'u1', name: currentUser?.name || 'You' },
-        ],
-        totalExpenses: 0,
-        userNetBalance: 0,
-        archived: false,
-      };
-      _cachedGroups = [newGroup, ..._cachedGroups.filter((g) => !g.id.startsWith('demo_'))];
-      await storageService.setItem(STORAGE_KEYS.GROUPS(currentUserId), _cachedGroups);
-      return { success: true, id: newId };
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Network error while creating group. Please try again.';
+      return { success: false, id: '', error: message };
     }
   },
 
@@ -1143,35 +1132,22 @@ export const groupService = {
     groupId: string,
     updates: { name?: string; description?: string; coverImageUrl?: string; currency?: string }
   ): Promise<boolean> {
-    try {
-      const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}`, {
-          method: 'PATCH',
-          headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
-          body: JSON.stringify(updates),
-        });
-        if (res.ok) {
-          this.invalidateCache(groupId);
-          const match = _cachedGroups.find((g) => g.id === groupId);
-          if (match) {
-            if (updates.name !== undefined) match.name = updates.name;
-            if (updates.description !== undefined) match.description = updates.description;
-            if (updates.coverImageUrl !== undefined) match.coverImageUrl = updates.coverImageUrl;
-          }
-          const detailMatch = _groupDetailsMap.get(groupId);
-          if (detailMatch) {
-            if (updates.name !== undefined) detailMatch.name = updates.name;
-            if (updates.description !== undefined) detailMatch.description = updates.description;
-            if (updates.coverImageUrl !== undefined) detailMatch.coverImageUrl = updates.coverImageUrl;
-          }
-          appEventEmitter.emit('data-changed', { type: 'group_updated', groupId });
-          return true;
-        }
-      }
-    } catch {
-      // Offline fallback
+    const token = await authService.getToken();
+    if (!token) {
+      throw new Error('You must be signed in to update group details.');
     }
+
+    const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}`, {
+      method: 'PATCH',
+      headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify(updates),
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || errData.message || `Failed to update group (${res.status}).`);
+    }
+
     const match = _cachedGroups.find((g) => g.id === groupId);
     if (match) {
       if (updates.name !== undefined) match.name = updates.name;
@@ -1184,6 +1160,17 @@ export const groupService = {
       if (updates.description !== undefined) detailMatch.description = updates.description;
       if (updates.coverImageUrl !== undefined) detailMatch.coverImageUrl = updates.coverImageUrl;
     }
+
+    const currentUser = await authService.getCachedUser();
+    if (currentUser?.id) {
+      if (detailMatch) {
+        await storageService.setItem(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUser.id), detailMatch);
+      } else {
+        await storageService.removeItem(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUser.id));
+      }
+      await storageService.setItem(STORAGE_KEYS.GROUPS(currentUser.id), _cachedGroups);
+    }
+
     appEventEmitter.emit('data-changed', { type: 'group_updated', groupId });
     return true;
   },
@@ -1218,120 +1205,92 @@ export const groupService = {
    * Remove member from group
    */
   async removeMemberFromGroup(groupId: string, memberId: string): Promise<boolean> {
-    try {
-      const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(
-          `${API_BASE_URL}/api/groups/${groupId}/members?userId=${encodeURIComponent(memberId)}`,
-          {
-            method: 'DELETE',
-            headers: getAuthenticatedHeaders(token),
-          }
-        );
-        if (res.ok) {
-          this.invalidateCache(groupId);
-          appEventEmitter.emit('data-changed', { type: 'members_updated', groupId });
-          return true;
-        }
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to remove member');
-      }
-    } catch (e: any) {
-      throw e;
+    const token = await authService.getToken();
+    if (!token) {
+      throw new Error('You must be signed in to remove members.');
     }
-    return false;
+    const res = await fetch(
+      `${API_BASE_URL}/api/groups/${groupId}/members?userId=${encodeURIComponent(memberId)}`,
+      {
+        method: 'DELETE',
+        headers: getAuthenticatedHeaders(token),
+      }
+    );
+    if (res.ok) {
+      this.invalidateCache(groupId);
+      appEventEmitter.emit('data-changed', { type: 'members_updated', groupId });
+      return true;
+    }
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to remove member');
   },
 
   /**
    * Archive group
    */
   async archiveGroup(groupId: string): Promise<boolean> {
-    try {
-      const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}/archive`, {
-          method: 'POST',
-          headers: getAuthenticatedHeaders(token),
-        });
-        if (res.ok) {
-          const match = _cachedGroups.find((g) => g.id === groupId);
-          if (match) match.archived = true;
-          this.invalidateCache(groupId);
-          appEventEmitter.emit('data-changed', { type: 'group_archived', groupId });
-          return true;
-        }
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to archive group');
-      }
-    } catch (e: any) {
-      throw e;
+    const token = await authService.getToken();
+    if (!token) {
+      throw new Error('You must be signed in to archive this group.');
     }
-    const match = _cachedGroups.find((g) => g.id === groupId);
-    if (match) {
-      match.archived = true;
+    const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}/archive`, {
+      method: 'POST',
+      headers: getAuthenticatedHeaders(token),
+    });
+    if (res.ok) {
+      const match = _cachedGroups.find((g) => g.id === groupId);
+      if (match) match.archived = true;
+      this.invalidateCache(groupId);
+      appEventEmitter.emit('data-changed', { type: 'group_archived', groupId });
       return true;
     }
-    return false;
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to archive group');
   },
 
   /**
    * Restore archived group
    */
   async restoreGroup(groupId: string): Promise<boolean> {
-    try {
-      const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}/archive`, {
-          method: 'DELETE',
-          headers: getAuthenticatedHeaders(token),
-        });
-        if (res.ok) {
-          const match = _cachedGroups.find((g) => g.id === groupId);
-          if (match) match.archived = false;
-          this.invalidateCache(groupId);
-          appEventEmitter.emit('data-changed', { type: 'group_updated', groupId });
-          return true;
-        }
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to restore group');
-      }
-    } catch (e: any) {
-      throw e;
+    const token = await authService.getToken();
+    if (!token) {
+      throw new Error('You must be signed in to restore this group.');
     }
-    const match = _cachedGroups.find((g) => g.id === groupId);
-    if (match) {
-      match.archived = false;
+    const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}/archive`, {
+      method: 'DELETE',
+      headers: getAuthenticatedHeaders(token),
+    });
+    if (res.ok) {
+      const match = _cachedGroups.find((g) => g.id === groupId);
+      if (match) match.archived = false;
+      this.invalidateCache(groupId);
+      appEventEmitter.emit('data-changed', { type: 'group_updated', groupId });
       return true;
     }
-    return false;
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to restore group');
   },
 
   /**
    * Delete group permanently
    */
   async deleteGroup(groupId: string): Promise<boolean> {
-    try {
-      const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}`, {
-          method: 'DELETE',
-          headers: getAuthenticatedHeaders(token),
-        });
-        if (res.ok) {
-          _cachedGroups = _cachedGroups.filter((g) => g.id !== groupId);
-          this.invalidateCache(groupId);
-          appEventEmitter.emit('data-changed', { type: 'group_deleted', groupId });
-          return true;
-        }
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to delete group');
-      }
-    } catch (e: any) {
-      throw e;
+    const token = await authService.getToken();
+    if (!token) {
+      throw new Error('You must be signed in to delete this group.');
     }
-    _cachedGroups = _cachedGroups.filter((g) => g.id !== groupId);
-    _groupDetailsMap.delete(groupId);
-    return true;
+    const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}`, {
+      method: 'DELETE',
+      headers: getAuthenticatedHeaders(token),
+    });
+    if (res.ok) {
+      _cachedGroups = _cachedGroups.filter((g) => g.id !== groupId);
+      this.invalidateCache(groupId);
+      appEventEmitter.emit('data-changed', { type: 'group_deleted', groupId });
+      return true;
+    }
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to delete group');
   },
 
   /**
@@ -1425,106 +1384,51 @@ export const groupService = {
   /**
    * Restore a deleted expense via the history restore API
    */
-  async restoreExpense(historyEventId: string, actorId: string): Promise<string | null> {
+  async restoreExpense(historyEventId: string, _actorId: string): Promise<string | null> {
     const token = await authService.getToken();
-    try {
-      const headers = getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' });
-      const res = await fetch(`${API_BASE_URL}/api/history/restore`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ eventId: historyEventId, type: 'expense' }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        this.invalidateCache();
-        appEventEmitter.emit('data-changed', { type: 'history_restored' });
-        return data.id || null;
-      }
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || 'Failed to restore expense');
-    } catch (err: any) {
-      // Optimistic offline update for seamless user experience
-      for (const [gId, detail] of _groupDetailsMap.entries()) {
-        if (detail.history) {
-          const event = detail.history.find((e) => e.id === historyEventId);
-          if (event) {
-            event.restored = true;
-            detail.history.unshift({
-              id: `restored_${Date.now()}`,
-              groupId: gId,
-              eventType: 'expense_restored',
-              timestamp: new Date().toISOString(),
-              actor: { uid: actorId, name: 'You', firstName: 'You' },
-              description: `Restored: ${event.description.replace(/^Deleted:?\s*/i, '')}`,
-              data: { newExpenseId: event.data?.expenseId || `restored_exp_${Date.now()}` },
-              restored: false,
-            });
-            const currentUser = await authService.getCachedUser();
-            const currentUserId = currentUser?.id || '';
-            await storageService.setItem(STORAGE_KEYS.GROUP_DETAIL(gId, currentUserId), detail);
-            appEventEmitter.emit('data-changed', { groupId: gId, type: 'history_restored' });
-            return event.data?.expenseId || 'restored_ok';
-          }
-        }
-      }
-      throw err;
+    if (!token) {
+      throw new Error('You must be signed in to restore an expense.');
     }
+
+    const headers = getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' });
+    const res = await fetch(`${API_BASE_URL}/api/history/restore`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ eventId: historyEventId, type: 'expense' }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      this.invalidateCache();
+      appEventEmitter.emit('data-changed', { type: 'history_restored' });
+      return data.id || null;
+    }
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || 'Failed to restore expense');
   },
 
   /**
    * Restore a deleted settlement via the history restore API
    */
-  async restoreSettlement(historyEventId: string, actorId: string): Promise<string | null> {
+  async restoreSettlement(historyEventId: string, _actorId: string): Promise<string | null> {
     const token = await authService.getToken();
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-        headers.Cookie = `better-auth.session_token=${token}`;
-      }
-      const res = await fetch(`${API_BASE_URL}/api/history/restore`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ eventId: historyEventId, type: 'settlement' }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        this.invalidateCache();
-        appEventEmitter.emit('data-changed', { type: 'history_restored' });
-        return data.id || null;
-      }
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || 'Failed to restore settlement');
-    } catch (err: any) {
-      // Optimistic offline update
-      const currentUser = await authService.getCachedUser();
-      const currentUserId = currentUser?.id || '';
-      for (const [gId, detail] of _groupDetailsMap.entries()) {
-        if (detail.history) {
-          const event = detail.history.find((e) => e.id === historyEventId);
-          if (event) {
-            event.restored = true;
-            detail.history.unshift({
-              id: `restored_${Date.now()}`,
-              groupId: gId,
-              eventType: 'settlement_restored',
-              timestamp: new Date().toISOString(),
-              actor: { uid: actorId, name: 'You', firstName: 'You' },
-              description: `Restored settlement`,
-              data: { newSettlementId: `restored_set_${Date.now()}` },
-              restored: false,
-            });
-            await storageService.setItem(STORAGE_KEYS.GROUP_DETAIL(gId, currentUserId), detail);
-            appEventEmitter.emit('data-changed', { groupId: gId, type: 'history_restored' });
-            return 'restored_settlement_ok';
-          }
-        }
-      }
-      throw err;
+    if (!token) {
+      throw new Error('You must be signed in to restore a settlement.');
     }
+
+    const headers = getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' });
+    const res = await fetch(`${API_BASE_URL}/api/history/restore`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ eventId: historyEventId, type: 'settlement' }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      this.invalidateCache();
+      appEventEmitter.emit('data-changed', { type: 'history_restored' });
+      return data.id || null;
+    }
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || 'Failed to restore settlement');
   },
 
   /**
@@ -1537,35 +1441,20 @@ export const groupService = {
     }
 
     const token = await authService.getToken();
-    try {
-      const headers: Record<string, string> = {
-        Accept: 'application/json',
-      };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-        headers.Cookie = `better-auth.session_token=${token}`;
-      }
-      const res = await fetch(`${API_BASE_URL}/api/history/${historyEventId}`, {
-        method: 'DELETE',
-        headers,
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Failed to delete history event');
-      }
-      this.invalidateCache();
-      appEventEmitter.emit('data-changed', { type: 'history_deleted' });
-    } catch (err: any) {
-      if (err.message?.includes('Unauthorized')) throw err;
-      // Optimistic offline update if server unreachable
-      for (const [gId, detail] of _groupDetailsMap.entries()) {
-        if (detail.history) {
-          detail.history = detail.history.filter((e) => e.id !== historyEventId);
-          await storageService.setItem(STORAGE_KEYS.GROUP_DETAIL(gId, currentUser?.id || ''), detail);
-          appEventEmitter.emit('data-changed', { groupId: gId, type: 'history_deleted' });
-        }
-      }
+    if (!token) {
+      throw new Error('You must be signed in to delete history events.');
     }
+
+    const res = await fetch(`${API_BASE_URL}/api/history/${encodeURIComponent(historyEventId)}`, {
+      method: 'DELETE',
+      headers: getAuthenticatedHeaders(token),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || 'Failed to delete history event');
+    }
+    this.invalidateCache();
+    appEventEmitter.emit('data-changed', { type: 'history_deleted' });
   },
 
   /**
@@ -1573,8 +1462,12 @@ export const groupService = {
    */
   async updateGroupBudget(groupId: string, budgetData: Partial<GroupBudget>): Promise<void> {
     const token = await authService.getToken();
+    if (!token) {
+      throw new Error('You must be signed in to update group budgets.');
+    }
+
     const currentUser = await authService.getCachedUser();
-    const currentUserId = currentUser?.id || 'u1';
+    const currentUserId = currentUser?.id || '';
 
     const normalizedBudget: GroupBudget = {
       monthlyLimit: Number(budgetData.monthlyLimit || 0),
@@ -1586,26 +1479,19 @@ export const groupService = {
       totalMonthlyLimit: Number(budgetData.monthlyLimit || 0),
     };
 
-    try {
-      if (token) {
-        const headers = getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' });
+    const headers = getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' });
+    const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ budget: normalizedBudget }),
+    });
 
-        const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}`, {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify({ budget: normalizedBudget }),
-        });
-
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || errData.message || 'Failed to update group budget.');
-        }
-      }
-    } catch (err: any) {
-      console.warn('[groupService] updateGroupBudget server sync error:', err?.message);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || errData.message || 'Failed to update group budget.');
     }
 
-    // Optimistically update in-memory cache and persistent storage
+    // Update cached group detail cleanly without wiping it afterward
     const inMem = _groupDetailsMap.get(groupId);
     if (inMem) {
       inMem.budget = {
@@ -1625,7 +1511,6 @@ export const groupService = {
         await storageService.setItem(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUserId), stored);
       }
     }
-    this.invalidateCache(groupId);
     appEventEmitter.emit('data-changed', { type: 'budget_updated', groupId });
   },
   invalidateCache(groupId?: string): void {
