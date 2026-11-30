@@ -111,19 +111,20 @@ export default function NotificationsCenterScreen() {
   };
 
   const handleMarkAllRead = async () => {
-    haptics.saveSuccess();
-    setNotifications((prev) =>
-      prev.map((n) => ({ ...n, read: true, isRead: true }))
-    );
-    await notificationService.markAllNotificationsRead();
+    const ok = await notificationService.markAllNotificationsRead();
+    if (ok) {
+      haptics.saveSuccess();
+    } else {
+      haptics.error();
+    }
   };
 
   const handleMarkSingleRead = async (id: string) => {
     haptics.tap();
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: true, isRead: true } : n))
-    );
-    await notificationService.markNotificationRead(id);
+    const ok = await notificationService.markNotificationRead(id);
+    if (!ok) {
+      haptics.error();
+    }
   };
 
   const handleTapNotification = async (item: InAppNotification) => {

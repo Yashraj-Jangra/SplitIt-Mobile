@@ -8,6 +8,7 @@ import { authService } from './auth.service';
 import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
 import { resolveNotificationRouteFromData } from '../utils/notification-routes';
 import { THEME } from '../constants/theme';
+import { getActiveCurrencySymbol } from '../contexts/currency.context';
 import { appEventEmitter } from './event-emitter';
 
 const DEVICE_ID_KEY = 'splitit_device_id';
@@ -487,20 +488,33 @@ export const notificationService = {
    * Mark single notification as read
    */
   async markNotificationRead(id: string): Promise<boolean> {
+    const previousNotifications = _cachedNotifications;
     _cachedNotifications = _cachedNotifications.map((n) =>
       n.id === id ? { ...n, read: true, isRead: true } : n
     );
     appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
     try {
       const token = await authService.getToken();
+      if (!token) {
+        _cachedNotifications = previousNotifications;
+        appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
+        return false;
+      }
       const res = await fetch(`${API_BASE_URL}/api/notifications/${id}/read`, {
         method: 'PATCH',
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ read: true }),
       });
-      return res.ok;
-    } catch {
+      if (!res.ok) {
+        _cachedNotifications = previousNotifications;
+        appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
+        return false;
+      }
       return true;
+    } catch {
+      _cachedNotifications = previousNotifications;
+      appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
+      return false;
     }
   },
 
@@ -508,17 +522,30 @@ export const notificationService = {
    * Mark all notifications as read
    */
   async markAllNotificationsRead(): Promise<boolean> {
+    const previousNotifications = _cachedNotifications;
     _cachedNotifications = _cachedNotifications.map((n) => ({ ...n, read: true, isRead: true }));
     appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
     try {
       const token = await authService.getToken();
+      if (!token) {
+        _cachedNotifications = previousNotifications;
+        appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
+        return false;
+      }
       const res = await fetch(`${API_BASE_URL}/api/notifications/mark-all-read`, {
         method: 'POST',
         headers: getAuthenticatedHeaders(token),
       });
-      return res.ok;
-    } catch {
+      if (!res.ok) {
+        _cachedNotifications = previousNotifications;
+        appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
+        return false;
+      }
       return true;
+    } catch {
+      _cachedNotifications = previousNotifications;
+      appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
+      return false;
     }
   },
 
@@ -554,6 +581,7 @@ export const notificationService = {
   async updatePreferences(prefs: Partial<UserNotificationPreferences>): Promise<boolean> {
     try {
       const token = await authService.getToken();
+      if (!token) return false;
       const res = await fetch(`${API_BASE_URL}/api/notifications/prefs`, {
         method: 'PUT',
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
@@ -561,7 +589,7 @@ export const notificationService = {
       });
       return res.ok;
     } catch {
-      return true;
+      return false;
     }
   },
 
@@ -625,13 +653,18 @@ export const notificationService = {
   }): Promise<{ success: boolean; error?: string }> {
     try {
       const token = await authService.getToken();
+      if (!token) {
+        return { success: false, error: 'Sign in required to send payment reminders.' };
+      }
       const currentUser = await authService.getCachedUser();
-      const actorId = currentUser?.id || 'u1';
+      const actorId = currentUser?.id || '';
       const actorName = currentUser?.name || 'Member';
       const actorUpiId = currentUser?.upiId;
+      const sym = getActiveCurrencySymbol();
+      const formattedAmount = Number(params.amount || 0).toFixed(2);
 
       const upiUri = actorUpiId
-        ? `upi://pay?pa=${encodeURIComponent(actorUpiId)}&pn=${encodeURIComponent(actorName)}&am=${Number(params.amount || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent('SplitWise Settlement')}`
+        ? `upi://pay?pa=${encodeURIComponent(actorUpiId)}&pn=${encodeURIComponent(actorName)}&am=${formattedAmount}&cu=INR&tn=${encodeURIComponent('SplitIt Settlement')}`
         : undefined;
 
       const disclaimer =
@@ -641,11 +674,11 @@ export const notificationService = {
         type: 'payment_reminder',
         recipientIds: [params.debtorId],
         title: 'Settle Up Reminder',
-        body: `A member is asking you to settle up ₹${Number(params.amount || 0).toFixed(2)}${params.groupName ? ` in "${params.groupName}"` : ''}.\n\n${disclaimer}`,
+        body: `A member is asking you to settle up ${sym}${formattedAmount}${params.groupName ? ` in "${params.groupName}"` : ''}.\n\n${disclaimer}`,
         actorId,
         groupId: params.groupId,
         target: 'specific_users',
-        balanceAmount: `₹${Number(params.amount || 0).toFixed(2)}`,
+        balanceAmount: `${sym}${formattedAmount}`,
         groupName: params.groupName || 'your group',
         upiUrl: upiUri,
         forceEmail: params.sendEmail !== false,
