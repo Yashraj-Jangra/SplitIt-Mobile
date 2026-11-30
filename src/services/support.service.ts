@@ -1,4 +1,5 @@
-import { authService, API_BASE_URL } from './auth.service';
+import { authService } from './auth.service';
+import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
 import { getActiveCurrencySymbol } from '../contexts/currency.context';
 
 export type TicketCategory = 'general' | 'bug' | 'feature' | 'billing' | 'account';
@@ -104,10 +105,7 @@ export const supportService = {
       const token = await authService.getToken();
       if (token) {
         const res = await fetch(`${API_BASE_URL}/api/support`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Cookie: `better-auth.session_token=${token}`,
-          },
+          headers: getAuthenticatedHeaders(token),
         });
         if (res.ok) {
           const data = await res.json();
@@ -118,50 +116,8 @@ export const supportService = {
         }
       }
     } catch {
-      // Offline fallback to demo tickets
+      // Fall back to existing in-memory cache (never fabricated mock tickets)
     }
-
-    if (_cachedTickets.length > 0) return _cachedTickets;
-
-    // High quality offline demo tickets
-    _cachedTickets = [
-      {
-        id: 'SP-104',
-        subject: 'UPI QR Scanner Verification',
-        category: 'billing',
-        status: 'resolved',
-        createdAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
-        updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 12).toISOString(),
-        messages: [
-          {
-            message: 'Is my high-contrast UPI QR code valid for PhonePe and Google Pay?',
-            sentAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
-            sentBy: { uid: 'u1', firstName: 'You', email: 'user@splitit.app' },
-          },
-          {
-            message:
-              'Yes! SplitIt generates universal NPCI-compliant UPI QR codes compatible with all certified banking apps in India.',
-            sentAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
-            sentBy: { uid: 'admin_1', firstName: 'SplitIt Support', email: 'support@splitit.app' },
-          },
-        ],
-      },
-      {
-        id: 'SP-108',
-        subject: 'Exporting Group CSV Reports',
-        category: 'feature',
-        status: 'open',
-        createdAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
-        updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
-        messages: [
-          {
-            message: 'Would love an option to export our group expenses summary as a CSV file.',
-            sentAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
-            sentBy: { uid: 'u1', firstName: 'You', email: 'user@splitit.app' },
-          },
-        ],
-      },
-    ];
 
     return _cachedTickets;
   },
@@ -181,51 +137,65 @@ export const supportService = {
     subject: string,
     category: TicketCategory,
     message: string
-  ): Promise<{ success: boolean; ticketId?: string }> {
-    let createdId = `SP-${Math.floor(100 + Math.random() * 900)}`;
-
+  ): Promise<{ success: boolean; ticketId?: string; error?: string }> {
     try {
       const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/support/ticket`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-            Cookie: `better-auth.session_token=${token}`,
-          },
-          body: JSON.stringify({ subject, category, message }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json.ticketId) {
-            createdId = json.ticketId;
-          }
-        }
+      if (!token) {
+        return { success: false, error: 'You must be signed in to submit a support ticket.' };
       }
-    } catch {
-      // Offline fallback
+
+      const currentUser = await authService.getCachedUser();
+      const res = await fetch(`${API_BASE_URL}/api/support/ticket`, {
+        method: 'POST',
+        headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ subject, category, message }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        return {
+          success: false,
+          error: errData.error || errData.message || `Failed to create ticket (${res.status}).`,
+        };
+      }
+
+      const json = await res.json().catch(() => ({}));
+      const createdId = String(json.ticketId || json.id || '');
+      if (!createdId) {
+        return { success: false, error: 'Invalid response from support server.' };
+      }
+
+      const senderUid = currentUser?.id || '';
+      const nowIso = new Date().toISOString();
+      const newTicket: SupportTicketItem = {
+        id: createdId,
+        subject,
+        category,
+        status: 'open',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        messages: [
+          {
+            message,
+            sentAt: nowIso,
+            sentBy: {
+              uid: senderUid,
+              firstName: currentUser?.firstName || currentUser?.name || 'You',
+              name: currentUser?.name,
+              email: currentUser?.email,
+            },
+          },
+        ],
+      };
+
+      _cachedTickets = [newTicket, ..._cachedTickets.filter((t) => t.id !== createdId)];
+      return { success: true, ticketId: createdId };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Network error submitting support ticket.',
+      };
     }
-
-    // Optimistic cache update
-    const newTicket: SupportTicketItem = {
-      id: createdId,
-      subject,
-      category,
-      status: 'open',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      messages: [
-        {
-          message,
-          sentAt: new Date().toISOString(),
-          sentBy: { uid: 'u1', firstName: 'You', email: 'user@splitit.app' },
-        },
-      ],
-    };
-
-    _cachedTickets = [newTicket, ..._cachedTickets.filter((t) => t.id !== createdId)];
-    return { success: true, ticketId: createdId };
   },
 
   /**
@@ -234,61 +204,99 @@ export const supportService = {
   async replyToTicket(ticketId: string, replyMessage: string): Promise<boolean> {
     try {
       const token = await authService.getToken();
-      if (token) {
-        await fetch(`${API_BASE_URL}/api/support/reply`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-            Cookie: `better-auth.session_token=${token}`,
-          },
-          body: JSON.stringify({ ticketId, replyMessage }),
-        });
+      if (!token) return false;
+
+      const currentUser = await authService.getCachedUser();
+      const res = await fetch(`${API_BASE_URL}/api/support/reply`, {
+        method: 'POST',
+        headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ ticketId, replyMessage }),
+      });
+
+      if (!res.ok) {
+        return false;
       }
+
+      const nowIso = new Date().toISOString();
+      _cachedTickets = _cachedTickets.map((t) => {
+        if (t.id === ticketId) {
+          return {
+            ...t,
+            updatedAt: nowIso,
+            messages: [
+              ...t.messages,
+              {
+                message: replyMessage,
+                sentAt: nowIso,
+                sentBy: {
+                  uid: currentUser?.id || '',
+                  firstName: currentUser?.firstName || currentUser?.name || 'You',
+                  name: currentUser?.name,
+                  email: currentUser?.email,
+                },
+              },
+            ],
+          };
+        }
+        return t;
+      });
+
+      return true;
     } catch {
-      // Offline fallback
+      return false;
     }
-
-    // Optimistic cache update
-    _cachedTickets = _cachedTickets.map((t) => {
-      if (t.id === ticketId) {
-        return {
-          ...t,
-          updatedAt: new Date().toISOString(),
-          messages: [
-            ...t.messages,
-            {
-              message: replyMessage,
-              sentAt: new Date().toISOString(),
-              sentBy: { uid: 'u1', firstName: 'You', email: 'user@splitit.app' },
-            },
-          ],
-        };
-      }
-      return t;
-    });
-
-    return true;
   },
 
   /**
    * Mark ticket as resolved
    */
   async resolveTicket(ticketId: string): Promise<boolean> {
-    _cachedTickets = _cachedTickets.map((t) =>
-      t.id === ticketId ? { ...t, status: 'resolved' as TicketStatus, updatedAt: new Date().toISOString() } : t
-    );
-    return true;
+    try {
+      const token = await authService.getToken();
+      if (!token) return false;
+
+      const res = await fetch(`${API_BASE_URL}/api/support/${encodeURIComponent(ticketId)}`, {
+        method: 'PATCH',
+        headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ status: 'resolved' }),
+      });
+      if (!res.ok) return false;
+
+      _cachedTickets = _cachedTickets.map((t) =>
+        t.id === ticketId
+          ? { ...t, status: 'resolved' as TicketStatus, updatedAt: new Date().toISOString() }
+          : t
+      );
+      return true;
+    } catch {
+      return false;
+    }
   },
 
   /**
    * Reopen a closed or resolved ticket
    */
   async reopenTicket(ticketId: string): Promise<boolean> {
-    _cachedTickets = _cachedTickets.map((t) =>
-      t.id === ticketId ? { ...t, status: 'open' as TicketStatus, updatedAt: new Date().toISOString() } : t
-    );
-    return true;
+    try {
+      const token = await authService.getToken();
+      if (!token) return false;
+
+      const res = await fetch(`${API_BASE_URL}/api/support/${encodeURIComponent(ticketId)}`, {
+        method: 'PATCH',
+        headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ status: 'open' }),
+      });
+      if (!res.ok) return false;
+
+      _cachedTickets = _cachedTickets.map((t) =>
+        t.id === ticketId
+          ? { ...t, status: 'open' as TicketStatus, updatedAt: new Date().toISOString() }
+          : t
+      );
+      return true;
+    } catch {
+      return false;
+    }
   },
 
   clearCache(): void {

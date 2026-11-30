@@ -41,6 +41,7 @@ import {
   FaqItem,
 } from '../../src/services/support.service';
 import { useAppTheme } from '../../src/contexts/theme.context';
+import { useAuth } from '../../src/contexts/auth.context';
 import { haptics } from '../../src/services/haptics.service';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -73,6 +74,7 @@ function formatRelativeTime(dateStr: string): string {
 export default function SupportTicketsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const { currentAccent } = useAppTheme();
   const [tickets, setTickets] = useState<SupportTicketItem[]>(() =>
     supportService.getInMemoryTickets()
@@ -484,9 +486,9 @@ export default function SupportTicketsScreen() {
                   const CatIcon = catMeta.icon;
                   const lastMessage = t.messages[t.messages.length - 1];
                   const lastSender =
-                    lastMessage?.sentBy.uid === 'u1'
+                    Boolean(user?.id && lastMessage?.sentBy?.uid === user.id)
                       ? 'You'
-                      : lastMessage?.sentBy.firstName || 'Support';
+                      : lastMessage?.sentBy?.firstName || lastMessage?.sentBy?.name || 'Support';
 
                   return (
                     <TouchableOpacity

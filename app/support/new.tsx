@@ -118,7 +118,7 @@ export default function NewSupportTicketModal() {
     setErrorMsg('');
     haptics.confirm();
 
-    const appVersion = Constants.expoConfig?.version || '1.1.0';
+    const appVersion = Constants.expoConfig?.version || '1.3.4';
     const fullMessage = attachDiagnostics
       ? `${message.trim()}\n\n─── System Diagnostics ───\n• Client: SplitIt Mobile v${appVersion}\n• Platform: ${
           Platform.OS
@@ -135,7 +135,7 @@ export default function NewSupportTicketModal() {
         params: { id: result.ticketId },
       });
     } else {
-      setErrorMsg('Failed to submit ticket. Please check your network connection.');
+      setErrorMsg(result.error || 'Failed to submit ticket. Please check your network connection.');
       haptics.error();
     }
   };

@@ -41,11 +41,13 @@ import {
   TicketCategory,
 } from '../../src/services/support.service';
 import { useAppTheme } from '../../src/contexts/theme.context';
+import { useAuth } from '../../src/contexts/auth.context';
 import { haptics } from '../../src/services/haptics.service';
 
 export default function TicketThreadScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
   const animatedScrollContainerStyle = useAnimatedStyle(() => ({
     marginBottom: -keyboardHeight.value,
@@ -77,11 +79,18 @@ export default function TicketThreadScreen() {
   useEffect(() => {
     let isMounted = true;
     const load = async () => {
-      const tickets = await supportService.getTickets();
-      const match = tickets.find((t) => t.id === id) || tickets[0] || null;
-      if (isMounted) {
-        setTicket(match);
-        setLoading(false);
+      try {
+        const tickets = await supportService.getTickets();
+        const match = tickets.find((t) => t.id === id) || null;
+        if (isMounted) {
+          setTicket(match);
+        }
+      } catch {
+        // Handle silently
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     };
     load();
@@ -100,7 +109,12 @@ export default function TicketThreadScreen() {
     const newMsg: TicketMessage = {
       message: text,
       sentAt: new Date().toISOString(),
-      sentBy: { uid: 'u1', firstName: 'You', email: 'user@splitit.app' },
+      sentBy: {
+        uid: user?.id || '',
+        firstName: user?.firstName || user?.name || 'You',
+        name: user?.name,
+        email: user?.email,
+      },
     };
 
     setTicket((prev) =>
@@ -112,8 +126,19 @@ export default function TicketThreadScreen() {
       scrollViewRef.current?.scrollToEnd({ animated: true });
     }, 120);
 
-    await supportService.replyToTicket(ticket.id, text);
-    setIsSending(false);
+    try {
+      const ok = await supportService.replyToTicket(ticket.id, text);
+      if (!ok) {
+        haptics.error();
+        setTicket((prev) =>
+          prev ? { ...prev, messages: prev.messages.filter((m) => m !== newMsg) } : null
+        );
+        setReplyText(text);
+        Alert.alert('Reply Failed', 'Could not send your reply. Please try again.');
+      }
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const handleToggleResolve = async () => {
@@ -122,8 +147,13 @@ export default function TicketThreadScreen() {
     if (ticket.status === 'resolved' || ticket.status === 'closed') {
       // Reopen
       haptics.confirm();
-      await supportService.reopenTicket(ticket.id);
-      setTicket((prev) => (prev ? { ...prev, status: 'open' } : null));
+      const ok = await supportService.reopenTicket(ticket.id);
+      if (ok) {
+        setTicket((prev) => (prev ? { ...prev, status: 'open' } : null));
+      } else {
+        haptics.error();
+        Alert.alert('Action Failed', 'Unable to reopen this ticket right now.');
+      }
     } else {
       // Mark as resolved
       Alert.alert(
@@ -135,9 +165,14 @@ export default function TicketThreadScreen() {
             text: 'Mark Resolved',
             style: 'default',
             onPress: async () => {
-              haptics.settleSuccess();
-              await supportService.resolveTicket(ticket.id);
-              setTicket((prev) => (prev ? { ...prev, status: 'resolved' } : null));
+              const ok = await supportService.resolveTicket(ticket.id);
+              if (ok) {
+                haptics.settleSuccess();
+                setTicket((prev) => (prev ? { ...prev, status: 'resolved' } : null));
+              } else {
+                haptics.error();
+                Alert.alert('Action Failed', 'Unable to resolve this ticket right now.');
+              }
             },
           },
         ]
@@ -220,11 +255,37 @@ export default function TicketThreadScreen() {
     }
   };
 
-  if (loading || !ticket) {
+  if (loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.loadingContainer}>
           <QuantumSpinner size={36} color={currentAccent.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!ticket) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={['top']}>
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => {
+              haptics.tap();
+              router.back();
+            }}
+            style={styles.headerButton}
+            accessibilityLabel="Go back to tickets"
+            accessibilityRole="button"
+          >
+            <ArrowLeft size={19} color={THEME.colors.text} />
+          </TouchableOpacity>
+          <View style={styles.headerCenter}>
+            <Text style={styles.headerTitle}>Ticket Not Found</Text>
+          </View>
+        </View>
+        <View style={styles.loadingContainer}>
+          <Text style={styles.overviewSubject}>This support ticket could not be loaded.</Text>
         </View>
       </SafeAreaView>
     );
@@ -346,7 +407,7 @@ export default function TicketThreadScreen() {
 
           {/* Message Bubbles */}
           {ticket.messages.map((msg, index) => {
-            const isUser = msg.sentBy.uid === 'u1';
+            const isUser = Boolean(user?.id && msg.sentBy?.uid === user.id);
             return (
               <View
                 key={index}
