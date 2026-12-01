@@ -108,21 +108,6 @@ export default function AiChatModal() {
     };
   }, [groupId]);
 
-  // Persist session changes to AsyncStorage
-  useEffect(() => {
-    if (!isSessionLoaded) return;
-    const key = getStorageKey(groupId);
-    if (messages.length > 0) {
-      AsyncStorage.setItem(key, JSON.stringify(messages)).catch(() => {});
-    }
-  }, [messages, isSessionLoaded, groupId]);
-
-  const userChatCount = useMemo(
-    () => messages.filter((m) => m.sender === 'user').length,
-    [messages]
-  );
-  const isSessionLimitReached = userChatCount >= MAX_USER_CHATS;
-
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamStage, setStreamStage] = useState<string | null>(null);
   const [arePillsDismissed, setArePillsDismissed] = useState(false);
@@ -131,6 +116,38 @@ export default function AiChatModal() {
 
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  messagesRef.current = messages;
+  const isSessionLoadedRef = useRef(isSessionLoaded);
+  isSessionLoadedRef.current = isSessionLoaded;
+
+  // Persist session changes to AsyncStorage once settled (avoid writing every streamed token)
+  useEffect(() => {
+    if (!isSessionLoaded || isStreaming) return;
+    const key = getStorageKey(groupId);
+    if (messages.length > 0) {
+      AsyncStorage.setItem(key, JSON.stringify(messages)).catch(() => {});
+    }
+  }, [messages, isSessionLoaded, isStreaming, groupId]);
+
+  // Abort active stream and flush chat history on unmount
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      if (isSessionLoadedRef.current && messagesRef.current.length > 0) {
+        AsyncStorage.setItem(getStorageKey(groupId), JSON.stringify(messagesRef.current)).catch(() => {});
+      }
+    };
+  }, [groupId]);
+
+  const userChatCount = useMemo(
+    () => messages.filter((m) => m.sender === 'user').length,
+    [messages]
+  );
+  const isSessionLimitReached = userChatCount >= MAX_USER_CHATS;
 
   const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
   const animatedScrollContainerStyle = useAnimatedStyle(() => ({
@@ -287,8 +304,24 @@ export default function AiChatModal() {
         controller.signal,
         historyPayload
       );
-    } catch {
-      // Aborted or finished
+      if (controller.signal.aborted) {
+        setMessages((prev) =>
+          prev.filter((m) => !(m.id === assistantMsgId && !m.text.trim()))
+        );
+      }
+    } catch (err) {
+      haptics.error();
+      const errMessage =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to reach SplitIt AI right now. Check your connection and try again.';
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId && !m.text.trim()
+            ? { ...m, text: `⚠️ ${errMessage}` }
+            : m
+        )
+      );
     } finally {
       setIsStreaming(false);
       setStreamStage(null);
@@ -297,8 +330,16 @@ export default function AiChatModal() {
   };
 
   const handleApplyProposal = async (proposalId: string) => {
+    const applied = await aiService.applyBudgetProposal(proposalId);
+    if (!applied) {
+      haptics.error();
+      Alert.alert(
+        'Action Failed',
+        'Could not apply this budget proposal. Please check your connection and try again.'
+      );
+      return;
+    }
     haptics.saveSuccess();
-    await aiService.applyBudgetProposal(proposalId);
 
     setMessages((prev) =>
       prev.map((m) =>

@@ -47,9 +47,66 @@ export interface ScannedReceiptResult {
   imageUrl?: string;
 }
 
+export interface SseStreamCallbacks {
+  onToken: (token: string) => void;
+  onProposal?: (proposal: BudgetActionProposal) => void;
+  onStatus?: (status: { stage: string; message: string }) => void;
+}
+
+/**
+ * Incrementally parses SSE `data:` frames across arbitrary chunk boundaries.
+ * Returns the incomplete trailing line fragment to prepend to the next chunk.
+ */
+export function consumeSseBuffer(
+  buffer: string,
+  flush: boolean,
+  callbacks: SseStreamCallbacks
+): string {
+  const parts = buffer.split('\n');
+  const linesToProcess = flush ? parts : parts.slice(0, -1);
+  const remainder = flush ? '' : parts[parts.length - 1] ?? '';
+
+  for (const rawLine of linesToProcess) {
+    const line = rawLine.replace(/\r$/, '');
+    if (!line.startsWith('data:')) continue;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') continue;
+
+    try {
+      const parsed = JSON.parse(dataStr);
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.error) {
+          throw new Error(String(parsed.error));
+        }
+        if (parsed.status && callbacks.onStatus) {
+          callbacks.onStatus({
+            stage: parsed.status,
+            message: parsed.message || 'Processing ledger...',
+          });
+        }
+        if (parsed.token) callbacks.onToken(parsed.token);
+        if (parsed.budgetProposal && callbacks.onProposal) {
+          callbacks.onProposal(parsed.budgetProposal);
+        }
+      } else {
+        callbacks.onToken(dataStr);
+      }
+    } catch (err) {
+      if (err instanceof SyntaxError) {
+        callbacks.onToken(dataStr);
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  return remainder;
+}
+
 export const aiService = {
   /**
-   * Streams conversational AI responses from the backend SSE endpoint with local intelligent fallback.
+   * Streams conversational AI responses from the backend SSE endpoint.
+   * Throws an informative Error on authentication, HTTP, or network failure.
    */
   async streamChat(
     prompt: string,
@@ -60,8 +117,16 @@ export const aiService = {
     abortSignal?: AbortSignal,
     history?: Array<{ role: 'user' | 'assistant'; content: string }>
   ): Promise<void> {
+    if (abortSignal?.aborted) return;
+
+    const token = await authService.getToken();
+    if (!token) {
+      throw new Error('Sign in required to use the AI Financial Assistant.');
+    }
+
+    const callbacks: SseStreamCallbacks = { onToken, onProposal, onStatus };
+
     try {
-      const token = await authService.getToken();
       const res = await fetch(`${API_BASE_URL}/api/ai/chat`, {
         method: 'POST',
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
@@ -74,81 +139,86 @@ export const aiService = {
         signal: abortSignal,
       });
 
-      if (res.ok && res.body) {
+      if (!res.ok) {
+        let errorMessage =
+          res.status === 401
+            ? 'Your session has expired. Please sign in again.'
+            : `AI service error (${res.status}). Please try again.`;
+        try {
+          const errData = await res.json();
+          if (errData?.error || errData?.message) {
+            errorMessage = String(errData.error || errData.message);
+          }
+        } catch {
+          // Use status-based fallback message
+        }
+        throw new Error(errorMessage);
+      }
+
+      if (res.body && typeof res.body.getReader === 'function') {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
+        let sseBuffer = '';
         let done = false;
 
-        while (!done) {
-          if (abortSignal?.aborted) {
-            reader.cancel();
-            return;
-          }
-          const { value, done: readerDone } = await reader.read();
-          done = readerDone;
-          if (value) {
-            const chunk = decoder.decode(value, { stream: true });
-            const lines = chunk.split('\n');
-            for (const line of lines) {
-              if (line.startsWith('data: ')) {
-                const dataStr = line.slice(6).trim();
-                if (dataStr === '[DONE]') continue;
-                try {
-                  const parsed = JSON.parse(dataStr);
-                  if (parsed.status && onStatus) {
-                    onStatus({ stage: parsed.status, message: parsed.message || 'Processing ledger...' });
-                  }
-                  if (parsed.token) onToken(parsed.token);
-                  if (parsed.budgetProposal && onProposal) onProposal(parsed.budgetProposal);
-                } catch {
-                  // Text chunk fallback
-                  onToken(dataStr);
-                }
-              }
+        try {
+          while (!done) {
+            if (abortSignal?.aborted) {
+              await reader.cancel().catch(() => {});
+              return;
+            }
+            const { value, done: readerDone } = await reader.read();
+            done = readerDone;
+            if (value) {
+              const chunk = decoder.decode(value, { stream: true });
+              sseBuffer = consumeSseBuffer(sseBuffer + chunk, false, callbacks);
             }
           }
+
+          if (!abortSignal?.aborted) {
+            const trailing = decoder.decode();
+            consumeSseBuffer(sseBuffer + trailing, true, callbacks);
+          }
+        } catch (streamErr) {
+          await reader.cancel().catch(() => {});
+          throw streamErr;
         }
         return;
       }
-    } catch {
-      // Fallback to intelligent offline response
-    }
 
-    if (abortSignal?.aborted) return;
+      // Fallback when runtime fetch does not expose ReadableStream.getReader()
+      const fullText = await res.text();
+      if (abortSignal?.aborted || !fullText) return;
 
-    // Clean local offline fallback for instant UI responsiveness
-    const lower = prompt.toLowerCase();
-    let reply = '';
-    let mockProposal: BudgetActionProposal | null = null;
+      if (fullText.includes('data:')) {
+        consumeSseBuffer(fullText, true, callbacks);
+        return;
+      }
 
-    if (lower.includes('budget') || lower.includes('reduce') || lower.includes('cut')) {
-      onStatus?.({ stage: 'calculating', message: 'Analyzing spending velocity & category caps...' });
-      reply =
-        `I am analyzing your group spending velocity. Category allocations and spending caps can be configured in group budget settings.\n\nKeep recording regular circle expenses to unlock tailored auto-balancing proposals and category recommendations.`;
-    } else if (lower.includes('owe') || lower.includes('balance') || lower.includes('who')) {
-      onStatus?.({ stage: 'ledger', message: 'Checking active debt graph...' });
-      reply =
-        `All your active groups are currently settled up, or no pending balances are recorded.\n\nWhen new expenses are added, SplitIt automatically simplifies debts using \`@splitit/core\` to minimize total transactions across your circles.`;
-    } else {
-      onStatus?.({ stage: 'thinking', message: 'Synthesizing financial advice...' });
-      reply =
-        `I am your **SplitIt AI Financial Assistant**.\n\nI can help you audit group expenses, calculate safe daily burn rates, detect category spending spikes, and formulate 1-tap budget proposals. Try asking: *"How much do I owe?"* or *"Analyze our group budget"*!`;
-    }
-
-    await new Promise((r) => setTimeout(r, 350));
-    if (abortSignal?.aborted) return;
-    onStatus?.({ stage: 'streaming', message: 'Generating response...' });
-
-    // Stream tokens smoothly with natural typing cadence
-    const words = reply.split(' ');
-    for (const word of words) {
-      if (abortSignal?.aborted) return;
-      await new Promise((r) => setTimeout(r, 22));
-      onToken(word + ' ');
-    }
-
-    if (mockProposal && onProposal && !abortSignal?.aborted) {
-      onProposal(mockProposal);
+      try {
+        const jsonPayload = JSON.parse(fullText);
+        if (jsonPayload?.error) {
+          throw new Error(String(jsonPayload.error));
+        }
+        const textOut = jsonPayload?.token || jsonPayload?.reply || jsonPayload?.message;
+        if (textOut) onToken(String(textOut));
+        if (jsonPayload?.budgetProposal && onProposal) {
+          onProposal(jsonPayload.budgetProposal);
+        }
+      } catch (parseErr) {
+        if (parseErr instanceof SyntaxError) {
+          onToken(fullText);
+        } else {
+          throw parseErr;
+        }
+      }
+    } catch (err) {
+      if (abortSignal?.aborted || (err as { name?: string })?.name === 'AbortError') {
+        return;
+      }
+      throw err instanceof Error
+        ? err
+        : new Error('Unable to reach SplitIt AI right now. Check your internet connection and try again.');
     }
   },
 
@@ -158,12 +228,10 @@ export const aiService = {
   async applyBudgetProposal(proposalId: string): Promise<boolean> {
     try {
       const token = await authService.getToken();
+      if (!token) return false;
       const res = await fetch(`${API_BASE_URL}/api/ai/budget`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token || ''}`,
-        },
+        headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ action: 'approve', proposalId }),
       });
       return res.ok;
