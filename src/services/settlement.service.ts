@@ -1,9 +1,10 @@
 import { authService, API_BASE_URL } from './auth.service';
+import { getAuthenticatedHeaders } from './api-headers';
 import { storageService, STORAGE_KEYS } from './storage.service';
 import { groupService } from './group.service';
 import { expenseService, ExpenseHistoryLog, deduplicateExpenseLogs } from './expense.service';
 import { balanceService } from './balance.service';
-import { getActiveCurrencySymbol } from '../contexts/currency.context';
+import { getActiveCurrencyCode, getActiveCurrencySymbol } from '../contexts/currency.context';
 import { appEventEmitter } from './event-emitter';
 import { safeValidDate } from '../utils/date-utils';
 
@@ -474,39 +475,34 @@ export const settlementService = {
     const currentUserId = currentUser?.id || '';
     try {
       const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/settlements/${settlementId}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            Authorization: `Bearer ${token}`,
-            Cookie: `better-auth.session_token=${token}`,
-          },
-          body: JSON.stringify(data),
-        });
-        if (res.ok) {
-          _cachedSettlementDetailsMap.delete(settlementId);
-          await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
-          expenseService.clearCache();
-          groupService.invalidateCache(data.groupId);
-          balanceService.clearCache();
-          appEventEmitter.emit('data-changed', { groupId: data.groupId, type: 'settlement_updated' });
-          return { success: true };
-        }
-        const errData = await res.json().catch(() => ({}));
-        return { success: false, error: errData.error || 'Failed to update settlement' };
+      if (!token) {
+        return { success: false, error: 'Sign in required to update settlements.' };
       }
+
+      const res = await fetch(`${API_BASE_URL}/api/settlements/${settlementId}`, {
+        method: 'PUT',
+        headers: getAuthenticatedHeaders(token, {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        }),
+        body: JSON.stringify(data),
+      });
+      if (res.ok) {
+        _cachedSettlementDetailsMap.delete(settlementId);
+        if (currentUserId) {
+          await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
+        }
+        expenseService.clearCache();
+        groupService.invalidateCache(data.groupId);
+        balanceService.clearCache();
+        appEventEmitter.emit('data-changed', { groupId: data.groupId, type: 'settlement_updated' });
+        return { success: true };
+      }
+      const errData = await res.json().catch(() => ({}));
+      return { success: false, error: errData.error || 'Failed to update settlement' };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Network error' };
     }
-    _cachedSettlementDetailsMap.delete(settlementId);
-    await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
-    expenseService.clearCache();
-    groupService.invalidateCache(data.groupId);
-    balanceService.clearCache();
-    appEventEmitter.emit('data-changed', { groupId: data.groupId, type: 'settlement_updated' });
-    return { success: true };
   },
 
   async deleteSettlement(settlementId: string, groupId: string): Promise<{ success: boolean; error?: string }> {
@@ -515,55 +511,40 @@ export const settlementService = {
     const currentUserId = currentUser?.id || '';
     try {
       const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/settlements/${settlementId}?groupId=${groupId}`, {
-          method: 'DELETE',
-          headers: {
-            'Accept': 'application/json',
-            Authorization: `Bearer ${token}`,
-            Cookie: `better-auth.session_token=${token}`,
-          },
-        });
-        if (res.ok) {
-          _cachedSettlementDetailsMap.delete(settlementId);
-          await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
-          if (cachedDetail) {
-            await groupService.removeRecordedSettlement(
-              settlementId,
-              groupId,
-              cachedDetail.amount,
-              cachedDetail.payer.id,
-              cachedDetail.payee.id
-            );
-          }
-          expenseService.clearCache();
-          groupService.invalidateCache(groupId);
-          balanceService.clearCache();
-          appEventEmitter.emit('data-changed', { groupId, type: 'settlement_deleted' });
-          return { success: true };
-        }
-        const data = await res.json().catch(() => ({}));
-        return { success: false, error: data.error || 'Failed to delete settlement' };
+      if (!token) {
+        return { success: false, error: 'Sign in required to delete settlements.' };
       }
+
+      const res = await fetch(`${API_BASE_URL}/api/settlements/${settlementId}?groupId=${groupId}`, {
+        method: 'DELETE',
+        headers: getAuthenticatedHeaders(token, { Accept: 'application/json' }),
+      });
+      if (res.ok) {
+        _cachedSettlementDetailsMap.delete(settlementId);
+        if (currentUserId) {
+          await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
+        }
+        if (cachedDetail) {
+          await groupService.removeRecordedSettlement(
+            settlementId,
+            groupId,
+            cachedDetail.amount,
+            cachedDetail.payer.id,
+            cachedDetail.payee.id
+          );
+        } else {
+          groupService.invalidateCache(groupId);
+        }
+        expenseService.clearCache();
+        balanceService.clearCache();
+        appEventEmitter.emit('data-changed', { groupId, type: 'settlement_deleted' });
+        return { success: true };
+      }
+      const data = await res.json().catch(() => ({}));
+      return { success: false, error: data.error || 'Failed to delete settlement' };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Network error' };
     }
-    _cachedSettlementDetailsMap.delete(settlementId);
-    await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
-    if (cachedDetail) {
-      await groupService.removeRecordedSettlement(
-        settlementId,
-        groupId,
-        cachedDetail.amount,
-        cachedDetail.payer.id,
-        cachedDetail.payee.id
-      );
-    }
-    expenseService.clearCache();
-    groupService.invalidateCache(groupId);
-    balanceService.clearCache();
-    appEventEmitter.emit('data-changed', { groupId, type: 'settlement_deleted' });
-    return { success: true };
   },
 
   async addSettlementComment(settlementId: string, commentText: string, groupId?: string): Promise<ExpenseHistoryLog> {
@@ -602,111 +583,108 @@ export const settlementService = {
     try {
       const exactAmount = Math.round(Number(params.amount) * 100) / 100;
       const token = await authService.getToken();
-      if (token) {
-        const payload = {
+      if (!token) {
+        return { success: false, error: 'Sign in required to record settlements.' };
+      }
+
+      const payload = {
+        groupId: params.groupId,
+        paidById: params.payerId,
+        paidToId: params.payeeId,
+        payerId: params.payerId,
+        payerName: params.payerName,
+        payeeId: params.payeeId,
+        payeeName: params.payeeName,
+        amount: exactAmount,
+        method: params.method || 'cash',
+        notes: params.notes,
+        date: params.date,
+      };
+
+      const res = await fetch(`${API_BASE_URL}/api/settlements`, {
+        method: 'POST',
+        headers: getAuthenticatedHeaders(token, {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        }),
+        body: JSON.stringify(payload),
+      });
+
+      if (res.ok) {
+        const resData = await res.json().catch(() => ({}));
+        const settlementId = resData.id || `stl_${Date.now()}`;
+        const rawDate = new Date();
+        const activeCurrency = getActiveCurrencyCode();
+
+        // 1. Pre-warm local settlement detail cache with exact amount
+        const detailModel: SettlementDetailModel = {
+          id: settlementId,
           groupId: params.groupId,
-          paidById: params.payerId,
-          paidToId: params.payeeId,
+          groupName: 'Settlement',
+          amount: exactAmount,
+          currency: activeCurrency,
+          date: 'Today',
+          rawDate: rawDate.toISOString(),
+          createdAt: rawDate.toISOString(),
+          method: params.method || 'cash',
+          notes: params.notes || undefined,
+          payer: {
+            id: params.payerId,
+            name: params.payerName,
+          },
+          payee: {
+            id: params.payeeId,
+            name: params.payeeName,
+          },
+          recordedBy: {
+            id: params.payerId,
+            name: params.payerName,
+          },
+          logs: [
+            {
+              id: `log_init_${settlementId}`,
+              type: 'settlement_created',
+              actorName: params.payerName,
+              timestamp: 'Today',
+              timeAgo: 'Just now',
+              description: `Settlement recorded: ${params.payerName} paid ${params.payeeName} ${getActiveCurrencySymbol()}${exactAmount.toFixed(2)}.`,
+            },
+          ],
+        };
+        _cachedSettlementDetailsMap.set(settlementId, detailModel);
+        const currentUserId = (await authService.getCachedUser())?.id || '';
+        if (currentUserId) {
+          await storageService.setItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId), detailModel);
+        }
+
+        // 2. Pre-warm and update local group activity and balances with exact amount
+        await groupService.applyRecordedSettlement({
+          id: settlementId,
+          groupId: params.groupId,
+          amount: exactAmount,
+          currency: activeCurrency,
+          date: 'Today',
+          rawDate: rawDate.toISOString(),
           payerId: params.payerId,
           payerName: params.payerName,
           payeeId: params.payeeId,
           payeeName: params.payeeName,
-          amount: exactAmount,
           method: params.method || 'cash',
           notes: params.notes,
-          date: params.date,
-        };
-
-        const res = await fetch(`${API_BASE_URL}/api/settlements`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-            Cookie: `better-auth.session_token=${token}`,
-          },
-          body: JSON.stringify(payload),
+          createdAt: rawDate.toISOString(),
         });
 
-        if (res.ok) {
-          const resData = await res.json().catch(() => ({}));
-          const settlementId = resData.id || `stl_${Date.now()}`;
-          const rawDate = new Date();
+        expenseService.clearCache();
+        balanceService.clearCache();
+        appEventEmitter.emit('data-changed', { groupId: params.groupId, type: 'settlement_recorded' });
 
-          // 1. Pre-warm local settlement detail cache with exact amount
-          const detailModel: SettlementDetailModel = {
-            id: settlementId,
-            groupId: params.groupId,
-            groupName: 'Settlement',
-            amount: exactAmount,
-            currency: 'INR',
-            date: 'Today',
-            rawDate: rawDate.toISOString(),
-            createdAt: rawDate.toISOString(),
-            method: params.method || 'cash',
-            notes: params.notes || undefined,
-            payer: {
-              id: params.payerId,
-              name: params.payerName,
-            },
-            payee: {
-              id: params.payeeId,
-              name: params.payeeName,
-            },
-            recordedBy: {
-              id: params.payerId,
-              name: params.payerName,
-            },
-            logs: [
-              {
-                id: `log_init_${settlementId}`,
-                type: 'expense_created',
-                actorName: params.payerName,
-                timestamp: 'Today',
-                timeAgo: 'Just now',
-                description: `Settlement recorded: ${params.payerName} paid ${params.payeeName} ${getActiveCurrencySymbol()}${exactAmount.toFixed(2)}.`,
-              },
-            ],
-          };
-          _cachedSettlementDetailsMap.set(settlementId, detailModel);
-          const currentUserId = (await authService.getCachedUser())?.id || '';
-          await storageService.setItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId), detailModel);
-
-          // 2. Pre-warm and update local group activity and balances with exact amount
-          await groupService.applyRecordedSettlement({
-            id: settlementId,
-            groupId: params.groupId,
-            amount: exactAmount,
-            currency: 'INR',
-            date: 'Today',
-            rawDate: rawDate.toISOString(),
-            payerId: params.payerId,
-            payerName: params.payerName,
-            payeeId: params.payeeId,
-            payeeName: params.payeeName,
-            method: params.method || 'cash',
-            notes: params.notes,
-            createdAt: rawDate.toISOString(),
-          });
-
-          expenseService.clearCache();
-          groupService.invalidateCache(params.groupId);
-          balanceService.clearCache();
-          appEventEmitter.emit('data-changed', { groupId: params.groupId, type: 'settlement_recorded' });
-
-          return { success: true, settlementId };
-        }
-        const data = await res.json().catch(() => ({}));
-        return { success: false, error: data.error || 'Failed to record settlement' };
+        return { success: true, settlementId };
       }
+      const data = await res.json().catch(() => ({}));
+      return { success: false, error: data.error || 'Failed to record settlement' };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Network error while recording settlement' };
     }
-
-    expenseService.clearCache();
-    groupService.invalidateCache(params.groupId);
-    balanceService.clearCache();
-    appEventEmitter.emit('data-changed', { groupId: params.groupId, type: 'settlement_recorded' });
-    return { success: true };
   },
 
   clearCache(): void {

@@ -262,11 +262,16 @@ export default function SettleUpModal() {
             notes: detail.notes || '',
             payViaUpi: isUpi,
           });
+          if (active) setIsLoadingExisting(false);
+          if (active) setIsLoadingGroup(false);
         }
       } catch {
         // Handled gracefully
       } finally {
-        if (active) setIsLoadingExisting(false);
+        if (active) {
+          setIsLoadingExisting(false);
+          setIsLoadingGroup(false);
+        }
       }
     };
 
@@ -294,6 +299,10 @@ export default function SettleUpModal() {
           }
         }
 
+        if (isEditMode) {
+          return;
+        }
+
         let targetGId = params.groupId;
         if (!targetGId && savedDefault && allGroups.some((g) => g.id === savedDefault)) {
           targetGId = savedDefault;
@@ -309,7 +318,7 @@ export default function SettleUpModal() {
       } catch {
         // Handled gracefully
       } finally {
-        if (active) setIsLoadingGroup(false);
+        if (!isEditMode && active) setIsLoadingGroup(false);
       }
     };
 
@@ -325,7 +334,7 @@ export default function SettleUpModal() {
       active = false;
       unsub();
     };
-  }, [params.groupId, loadGroupMembersAndParties]);
+  }, [isEditMode, params.groupId, loadGroupMembersAndParties]);
 
   // Handle switching group & syncing shared default group
   const handleSelectGroup = async (gId: string) => {
@@ -407,9 +416,9 @@ export default function SettleUpModal() {
 
   const hasUpiId = Boolean(receiverUpiId);
 
-  // Edge cases for QR and UPI
+  // Edge cases for QR and UPI (in edit mode, preserve existing UPI method unless receiver is invalid/missing)
   const isQrLocked = !receiverId || isReceiverViewer || !hasUpiId;
-  const isUpiLocked = !receiverId || isReceiverViewer || !hasUpiId;
+  const isUpiLocked = !receiverId || isReceiverViewer || (!isEditMode && !hasUpiId);
   const effectivePayViaUpi = payViaUpi && !isUpiLocked;
 
   // Amount parsing (Strict .2f numeric match)

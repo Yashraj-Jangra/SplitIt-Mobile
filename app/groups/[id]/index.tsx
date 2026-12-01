@@ -142,7 +142,7 @@ export default function GroupDetailScreen() {
   const { user } = useAuth();
   const { formatCurrency, currencySymbol } = useCurrency();
   const { currentAccent } = useAppTheme();
-  const currentUserId = user?.id || 'u1';
+  const currentUserId = user?.id || '';
   const [group, setGroup] = useState<GroupDetailData | null>(() => groupService.getInMemoryGroupDetail(targetId));
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [visitedTabs, setVisitedTabs] = useState<Record<TabType, boolean>>({
@@ -1405,9 +1405,30 @@ export default function GroupDetailScreen() {
                   style={styles.heroSettleBtn}
                   onPress={() => {
                     haptics.tap();
+                    const preferredDebt =
+                      simplifiedDebts.find((d) => d.fromUserId === currentUserId) ||
+                      simplifiedDebts.find((d) => d.toUserId === currentUserId) ||
+                      simplifiedDebts[0];
+                    if (preferredDebt) {
+                      const fromMember = members.find((m) => m.id === preferredDebt.fromUserId);
+                      const toMember = members.find((m) => m.id === preferredDebt.toUserId);
+                      router.push({
+                        pathname: '/settle/new',
+                        params: {
+                          groupId: group.id || targetId,
+                          debtorId: preferredDebt.fromUserId,
+                          debtorName: fromMember?.name || preferredDebt.fromName,
+                          creditorId: preferredDebt.toUserId,
+                          creditorName: toMember?.name || preferredDebt.toName,
+                          amount: preferredDebt.amount.toString(),
+                          upiId: toMember?.upiId || '',
+                        },
+                      });
+                      return;
+                    }
                     router.push({
                       pathname: '/settle/new',
-                      params: { groupId: group.id, defaultDebtorId: 'u2', defaultCreditorId: 'u1' },
+                      params: { groupId: group.id || targetId },
                     });
                   }}
                   activeOpacity={0.85}
