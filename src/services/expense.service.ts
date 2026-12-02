@@ -1,5 +1,5 @@
 import { authService } from './auth.service';
-import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
+import { getAuthenticatedHeaders, API_BASE_URL, notifyUnauthorizedIfNeeded } from './api-headers';
 import { demoService } from './demo.service';
 import { parseComplexChange, ParsedChange } from '@splitit/core';
 import { groupService } from './group.service';
@@ -56,16 +56,16 @@ export interface UserTransactionItem {
 export interface ExpenseHistoryLog {
   id: string;
   type:
-    | 'expense_created'
-    | 'expense_updated'
-    | 'expense_deleted'
-    | 'expense_restored'
-    | 'settlement_created'
-    | 'settlement_updated'
-    | 'settlement_deleted'
-    | 'settlement_restored'
-    | 'comment'
-    | string;
+  | 'expense_created'
+  | 'expense_updated'
+  | 'expense_deleted'
+  | 'expense_restored'
+  | 'settlement_created'
+  | 'settlement_updated'
+  | 'settlement_deleted'
+  | 'settlement_restored'
+  | 'comment'
+  | string;
   actorName: string;
   actorAvatar?: string;
   timestamp: string;
@@ -253,6 +253,7 @@ export const expenseService = {
       });
 
       if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
         const cached = await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId));
         if (cached && cached.length > 0) return cached;
         const isDemoActive = await demoService.isDemoModeActive(currentUserId);
@@ -283,8 +284,8 @@ export const expenseService = {
         const payerName = payerId === currentUserId
           ? 'You'
           : (firstPayer?.user?.firstName
-              ? `${firstPayer.user.firstName} ${firstPayer.user.lastName || ''}`.trim()
-              : firstPayer?.user?.name || e.expenseCreator?.firstName || 'Member');
+            ? `${firstPayer.user.firstName} ${firstPayer.user.lastName || ''}`.trim()
+            : firstPayer?.user?.name || e.expenseCreator?.firstName || 'Member');
 
         const myParticipants = (e.participants || []).filter(
           (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
@@ -764,8 +765,8 @@ export const expenseService = {
         payload.splitType === 'shares'
           ? 'by_shares'
           : payload.splitType === 'percentage'
-          ? 'by_percentage'
-          : payload.splitType;
+            ? 'by_percentage'
+            : payload.splitType;
 
       const bodyPayload = {
         ...payload,
@@ -820,7 +821,7 @@ export const expenseService = {
     if (cached) {
       cached.logs = deduplicateExpenseLogs([...(cached.logs || []), newLog]);
       if (currentUser?.id) {
-        storageService.setItem(STORAGE_KEYS.EXPENSE_DETAIL(expenseId, currentUser.id), cached).catch(() => {});
+        storageService.setItem(STORAGE_KEYS.EXPENSE_DETAIL(expenseId, currentUser.id), cached).catch(() => { });
       }
     }
 
@@ -848,8 +849,8 @@ export const expenseService = {
         payload.splitType === 'shares'
           ? 'by_shares'
           : payload.splitType === 'percentage'
-          ? 'by_percentage'
-          : payload.splitType;
+            ? 'by_percentage'
+            : payload.splitType;
 
       const bodyPayload = {
         ...payload,
@@ -864,8 +865,9 @@ export const expenseService = {
         body: JSON.stringify(bodyPayload),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
         return { success: false, error: data.error || `Error: ${res.status}` };
       }
 
@@ -912,13 +914,15 @@ export const expenseService = {
    */
   async uploadReceiptImage(localUri: string): Promise<string | null> {
     try {
+      const token = await authService.getToken();
+      if (!token) return null;
+
       const manipulated = await ImageManipulator.manipulateAsync(
         localUri,
         [{ resize: { width: 1400 } }],
         { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG }
       );
 
-      const token = await authService.getToken();
       const formData = new FormData();
       formData.append('file', {
         uri: manipulated.uri,
@@ -935,8 +939,13 @@ export const expenseService = {
         body: formData,
       });
 
+      if (res.status === 401) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        return null;
+      }
+
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         return data.url || null;
       }
       return null;
@@ -951,7 +960,7 @@ export const expenseService = {
     _commentsCache.clear();
     authService.getCachedUser().then((user) => {
       if (!user?.id) return;
-      storageService.removeItem(STORAGE_KEYS.USER_TRANSACTIONS(user.id)).catch(() => {});
-    }).catch(() => {});
+      storageService.removeItem(STORAGE_KEYS.USER_TRANSACTIONS(user.id)).catch(() => { });
+    }).catch(() => { });
   },
 };

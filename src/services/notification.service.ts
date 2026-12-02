@@ -5,7 +5,7 @@ import { isRunningInExpoGo } from 'expo';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { authService } from './auth.service';
-import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
+import { getAuthenticatedHeaders, API_BASE_URL, notifyUnauthorizedIfNeeded } from './api-headers';
 import { resolveNotificationRouteFromData } from '../utils/notification-routes';
 import { THEME } from '../constants/theme';
 import { getActiveCurrencySymbol } from '../contexts/currency.context';
@@ -280,8 +280,8 @@ export const notificationService = {
       const status = perms.status === 'granted'
         ? 'granted'
         : perms.status === 'denied'
-        ? 'denied'
-        : 'undetermined';
+          ? 'denied'
+          : 'undetermined';
       return {
         status,
         canAskAgain: perms.canAskAgain !== false,
@@ -310,7 +310,7 @@ export const notificationService = {
 
       const granted = status === 'granted';
       if (granted) {
-        this.registerForPushNotifications().catch(() => {});
+        this.registerForPushNotifications().catch(() => { });
       }
       return granted;
     } catch {
@@ -414,10 +414,10 @@ export const notificationService = {
 
       const deviceId = await this.getDeviceId();
       const token = await authService.getToken();
-      if (!token) return activeToken;
+      if (!token) return null;
 
       // Post to backend
-      await fetch(`${API_BASE_URL}/api/push/subscribe`, {
+      const res = await fetch(`${API_BASE_URL}/api/push/subscribe`, {
         method: 'POST',
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
@@ -428,6 +428,11 @@ export const notificationService = {
           deviceName: Platform.OS === 'ios' ? 'Apple iPhone' : 'Android Smartphone',
         }),
       });
+
+      if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        return null;
+      }
 
       return activeToken;
     } catch {
@@ -624,7 +629,7 @@ export const notificationService = {
   setupResponseListener(navigate: (route: string) => void): { remove: () => void } {
     const Notifications = getNotificationsModule();
     if (!Notifications) {
-      return { remove: () => {} };
+      return { remove: () => { } };
     }
 
     try {
@@ -637,7 +642,7 @@ export const notificationService = {
         }
       });
     } catch {
-      return { remove: () => {} };
+      return { remove: () => { } };
     }
   },
 
@@ -705,24 +710,24 @@ export const notificationService = {
   /**
    * Background task registration stub (native FCM delivers notifications directly in background).
    */
-  async registerBackgroundTask(): Promise<void> {},
+  async registerBackgroundTask(): Promise<void> { },
 
   /**
    * Background task unregistration stub.
    */
-  async unregisterBackgroundTask(): Promise<void> {},
+  async unregisterBackgroundTask(): Promise<void> { },
 
   /**
    * Starts notification sync on app launch / resume to populate local in-app cache.
    */
   async startLiveSync(): Promise<void> {
-    this.getInAppNotifications().catch(() => {});
+    this.getInAppNotifications().catch(() => { });
   },
 
   /**
    * Stop notification sync (stub maintained for backward compatibility).
    */
-  stopLiveSync(): void {},
+  stopLiveSync(): void { },
 
   /**
    * Present an immediate native system notification banner on the device

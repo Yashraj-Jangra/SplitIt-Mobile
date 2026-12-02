@@ -1,6 +1,6 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import { authService } from './auth.service';
-import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
+import { getAuthenticatedHeaders, API_BASE_URL, notifyUnauthorizedIfNeeded } from './api-headers';
 import { settingsService } from './settings.service';
 
 export class ReceiptScanError extends Error {
@@ -164,7 +164,7 @@ export const aiService = {
         try {
           while (!done) {
             if (abortSignal?.aborted) {
-              await reader.cancel().catch(() => {});
+              await reader.cancel().catch(() => { });
               return;
             }
             const { value, done: readerDone } = await reader.read();
@@ -180,7 +180,7 @@ export const aiService = {
             consumeSseBuffer(sseBuffer + trailing, true, callbacks);
           }
         } catch (streamErr) {
-          await reader.cancel().catch(() => {});
+          await reader.cancel().catch(() => { });
           throw streamErr;
         }
         return;
@@ -246,6 +246,11 @@ export const aiService = {
    * Never returns fabricated or mock receipt data.
    */
   async scanReceipt(uri: string): Promise<ScannedReceiptResult> {
+    const token = await authService.getToken();
+    if (!token) {
+      throw new ReceiptScanError('UNAUTHORIZED', 'Sign in required to scan receipts.');
+    }
+
     let manipulatedUri = uri;
     try {
       const manipulated = await ImageManipulator.manipulateAsync(
@@ -261,7 +266,6 @@ export const aiService = {
       );
     }
 
-    const token = await authService.getToken();
     const formData = new FormData();
     formData.append('file', {
       uri: manipulatedUri,
@@ -288,6 +292,7 @@ export const aiService = {
 
     if (!uploadRes.ok) {
       if (uploadRes.status === 401) {
+        notifyUnauthorizedIfNeeded(uploadRes.status, token);
         throw new ReceiptScanError('UNAUTHORIZED', 'Session expired. Please sign in to scan receipts.');
       }
       const errJson = await uploadRes.json().catch(() => ({}));
@@ -319,6 +324,7 @@ export const aiService = {
 
     if (!ocrRes.ok) {
       if (ocrRes.status === 401) {
+        notifyUnauthorizedIfNeeded(ocrRes.status, token);
         throw new ReceiptScanError('UNAUTHORIZED', 'Session expired. Please sign in to scan receipts.');
       }
       const errJson = await ocrRes.json().catch(() => ({}));
@@ -333,8 +339,8 @@ export const aiService = {
       typeof result.amount === 'number' && !isNaN(result.amount)
         ? result.amount
         : typeof result.amount === 'string'
-        ? parseFloat(result.amount) || 0
-        : 0;
+          ? parseFloat(result.amount) || 0
+          : 0;
 
     const detectedTitle =
       result.title?.trim() || result.merchantName?.trim() || 'Scanned Receipt';
