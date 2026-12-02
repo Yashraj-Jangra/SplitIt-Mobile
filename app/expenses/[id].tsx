@@ -329,6 +329,24 @@ export default function ExpenseDetailScreen() {
     }
   };
 
+  const uploadAndPersistReceipt = async (localUri: string) => {
+    try {
+      const uploadedUrl = await expenseService.uploadReceiptImage(localUri);
+      if (!uploadedUrl) {
+        haptics.error();
+        Alert.alert(
+          'Upload Failed',
+          'Could not upload receipt image to server. Please check your connection and try again.'
+        );
+        return;
+      }
+      await persistReceipt(uploadedUrl);
+    } catch {
+      haptics.error();
+      Alert.alert('Upload Failed', 'Could not process or upload receipt image. Please try again.');
+    }
+  };
+
   const promptPickReceipt = () => {
     Alert.alert('Attach Receipt', 'Choose receipt photo source', [
       { text: 'Cancel', style: 'cancel' },
@@ -344,10 +362,7 @@ export default function ExpenseDetailScreen() {
             quality: 0.82,
           });
           if (!res.canceled && res.assets?.[0]?.uri) {
-            const localUri = res.assets[0].uri;
-            setExpense((prev) => (prev ? { ...prev, receiptImageUrl: localUri } : prev));
-            const uploadedUrl = await expenseService.uploadReceiptImage(localUri);
-            await persistReceipt(uploadedUrl || localUri);
+            await uploadAndPersistReceipt(res.assets[0].uri);
           }
         },
       },
@@ -359,10 +374,7 @@ export default function ExpenseDetailScreen() {
             quality: 0.82,
           });
           if (!res.canceled && res.assets?.[0]?.uri) {
-            const localUri = res.assets[0].uri;
-            setExpense((prev) => (prev ? { ...prev, receiptImageUrl: localUri } : prev));
-            const uploadedUrl = await expenseService.uploadReceiptImage(localUri);
-            await persistReceipt(uploadedUrl || localUri);
+            await uploadAndPersistReceipt(res.assets[0].uri);
           }
         },
       },

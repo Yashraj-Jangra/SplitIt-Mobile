@@ -411,7 +411,14 @@ export const settlementService = {
             });
           }
 
-          const comments = _settlementCommentsCache.get(settlementId) || [];
+          let comments = _settlementCommentsCache.get(settlementId) || [];
+          if (comments.length === 0 && fromStorage?.logs) {
+            const recoveredComments = fromStorage.logs.filter((l) => l.type === 'comment');
+            if (recoveredComments.length > 0) {
+              comments = recoveredComments;
+              _settlementCommentsCache.set(settlementId, recoveredComments);
+            }
+          }
           const combinedLogs = deduplicateExpenseLogs([...parsedLogs, ...comments]);
 
           const detail: SettlementDetailModel = {
@@ -524,6 +531,7 @@ export const settlementService = {
       });
       if (res.ok) {
         _cachedSettlementDetailsMap.delete(settlementId);
+        _settlementCommentsCache.delete(settlementId);
         if (currentUserId) {
           await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
         }
@@ -690,9 +698,11 @@ export const settlementService = {
     }
   },
 
-  clearCache(): void {
+  clearCache(options?: { clearComments?: boolean }): void {
     _cachedSettlementDetailsMap.clear();
-    _settlementCommentsCache.clear();
+    if (options?.clearComments) {
+      _settlementCommentsCache.clear();
+    }
     authService.getCachedUser().then((user) => {
       if (!user?.id) return;
       storageService.removeItem(STORAGE_KEYS.USER_SETTLEMENTS(user.id)).catch(() => { });

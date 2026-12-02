@@ -73,11 +73,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // 2. Clear all in-memory service singletons and memory maps
     groupService.clearCache();
-    expenseService.clearCache();
+    expenseService.clearCache({ clearComments: true });
     balanceService.clearCache();
     notificationService.clearCache();
     notificationService.stopLiveSync();
-    settlementService.clearCache();
+    settlementService.clearCache({ clearComments: true });
     supportService.clearCache();
     demoService.clearCache();
   }, []);

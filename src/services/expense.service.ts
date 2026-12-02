@@ -428,7 +428,7 @@ export const expenseService = {
   async getExpenseDetails(expenseId: string, groupId?: string): Promise<ExpenseDetailModel | null> {
     const token = await authService.getToken();
     const currentUser = await authService.getCachedUser();
-    const currentUserId = currentUser?.id || 'u1';
+    const currentUserId = currentUser?.id || '';
 
     if (expenseId.startsWith('demo_')) {
       const demoDetail = demoService.getDemoExpenseDetails(expenseId, currentUser?.name);
@@ -601,8 +601,18 @@ export const expenseService = {
             });
           }
 
-          // Append any in-session comments and deduplicate logs
-          const comments = _commentsCache.get(expenseId) || [];
+          // Preserve local user comments across in-memory refreshes and app restarts
+          let comments = _commentsCache.get(expenseId) || [];
+          if (comments.length === 0 && currentUserId) {
+            const existingStored = await storageService
+              .getItem<ExpenseDetailModel>(STORAGE_KEYS.EXPENSE_DETAIL(expenseId, currentUserId))
+              .catch(() => null);
+            const recoveredComments = (existingStored?.logs || []).filter((l) => l.type === 'comment');
+            if (recoveredComments.length > 0) {
+              comments = recoveredComments;
+              _commentsCache.set(expenseId, recoveredComments);
+            }
+          }
           const allLogs = deduplicateExpenseLogs([...parsedLogs, ...comments]);
 
           // Resolve group name if not on expense object
@@ -661,7 +671,9 @@ export const expenseService = {
 
           // Cache expense detail offline and in-memory
           _cachedExpenseDetailsMap.set(expenseId, detailResult);
-          await storageService.setItem(STORAGE_KEYS.EXPENSE_DETAIL(expenseId, currentUserId), detailResult);
+          if (currentUserId) {
+            await storageService.setItem(STORAGE_KEYS.EXPENSE_DETAIL(expenseId, currentUserId), detailResult);
+          }
 
           return detailResult;
         }
@@ -671,7 +683,9 @@ export const expenseService = {
     }
 
     // Check offline storage before falling back to defaults
-    const cachedExpense = await storageService.getItem<ExpenseDetailModel>(STORAGE_KEYS.EXPENSE_DETAIL(expenseId, currentUserId));
+    const cachedExpense = currentUserId
+      ? await storageService.getItem<ExpenseDetailModel>(STORAGE_KEYS.EXPENSE_DETAIL(expenseId, currentUserId))
+      : null;
     if (cachedExpense) {
       if (cachedExpense.logs) {
         cachedExpense.logs = deduplicateExpenseLogs(cachedExpense.logs);
@@ -896,6 +910,7 @@ export const expenseService = {
       });
 
       if (res.ok) {
+        _commentsCache.delete(expenseId);
         this.clearCache();
         groupService.invalidateCache(groupId);
         balanceService.clearCache();
@@ -954,10 +969,12 @@ export const expenseService = {
     }
   },
 
-  clearCache(): void {
+  clearCache(options?: { clearComments?: boolean }): void {
     _cachedUserExpenses = [];
     _cachedExpenseDetailsMap.clear();
-    _commentsCache.clear();
+    if (options?.clearComments) {
+      _commentsCache.clear();
+    }
     authService.getCachedUser().then((user) => {
       if (!user?.id) return;
       storageService.removeItem(STORAGE_KEYS.USER_TRANSACTIONS(user.id)).catch(() => { });
