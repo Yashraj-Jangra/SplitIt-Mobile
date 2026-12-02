@@ -46,7 +46,7 @@ const defaultAuthContext: AuthContextType = {
   signInWithGoogle: async () => authService.signInWithGoogle(),
   signOut: async () => authService.clearSession(),
   updateUserProfile: async (updates) => authService.updateUserProfile(updates),
-  refreshUser: async () => {},
+  refreshUser: async () => { },
 };
 
 const AuthContext = createContext<AuthContextType>(defaultAuthContext);
@@ -88,10 +88,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .then((remote) => {
         if (remote && isMountedRef.current && sessionEpochRef.current === expectedEpoch) {
           setUser((prev) => (isSameAuthUser(prev, remote) ? prev : remote));
-          demoService.preloadDismissedState(remote.id).catch(() => {});
+          demoService.preloadDismissedState(remote.id).catch(() => { });
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const refreshUser = useCallback(async () => {
@@ -140,7 +140,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const cachedUser = await authService.getCachedUser();
           if (cachedUser && isMountedRef.current && sessionEpochRef.current === initialEpoch) {
             setUser(cachedUser);
-            demoService.preloadDismissedState(cachedUser.id).catch(() => {});
+            demoService.preloadDismissedState(cachedUser.id).catch(() => { });
           }
           // Fetch authoritative profile with upiId in background
           syncRemoteProfile(token, initialEpoch);
@@ -164,7 +164,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await authService.signInWithEmail(email, password);
     if (res.success && res.user && isMountedRef.current && sessionEpochRef.current === epoch) {
       setUser(res.user);
-      demoService.preloadDismissedState(res.user.id).catch(() => {});
+      demoService.preloadDismissedState(res.user.id).catch(() => { });
       syncRemoteProfile(res.token, epoch);
     }
     return res;
@@ -177,7 +177,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await authService.signUpWithEmail(name, email, password);
     if (res.success && res.user && isMountedRef.current && sessionEpochRef.current === epoch) {
       setUser(res.user);
-      demoService.preloadDismissedState(res.user.id).catch(() => {});
+      demoService.preloadDismissedState(res.user.id).catch(() => { });
       syncRemoteProfile(res.token, epoch);
     }
     return res;
@@ -190,7 +190,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await authService.signInWithGoogle();
     if (res.success && res.user && isMountedRef.current && sessionEpochRef.current === epoch) {
       setUser(res.user);
-      demoService.preloadDismissedState(res.user.id).catch(() => {});
+      demoService.preloadDismissedState(res.user.id).catch(() => { });
       syncRemoteProfile(res.token, epoch);
     }
     return res;
@@ -211,6 +211,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       authService.clearSession(),
     ]);
   }, [clearAllAppData]);
+
+  useEffect(() => {
+    const unsubscribe = appEventEmitter.on('data-changed', async (event) => {
+      if (event?.type !== 'auth_expired') return;
+      const activeToken = await authService.getToken().catch(() => null);
+      if (!activeToken) return;
+      if (event.authToken && activeToken !== event.authToken) return;
+      await signOut();
+    });
+    return unsubscribe;
+  }, [signOut]);
 
   const updateUserProfile = useCallback(async (updates: Partial<AuthUser>): Promise<AuthUser | null> => {
     const epoch = sessionEpochRef.current;
