@@ -1,7 +1,7 @@
 import { simplifyDebts } from '@splitit/core';
 import * as SecureStore from 'expo-secure-store';
 import { authService } from './auth.service';
-import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
+import { getAuthenticatedHeaders, API_BASE_URL, notifyUnauthorizedIfNeeded } from './api-headers';
 import { demoService } from './demo.service';
 import { settingsService, FALLBACK_GROUP_COVER_IMAGES } from './settings.service';
 import { storageService, STORAGE_KEYS } from './storage.service';
@@ -166,8 +166,61 @@ export interface GetUserGroupsOptions {
   forceRefresh?: boolean;
 }
 
+const CACHE_FRESH_TTL_MS = 15_000;
+
 let _cachedGroups: GroupListItem[] = [];
+let _groupsFetchedAt = 0;
+let _groupsIncludeBalances = false;
 const _groupDetailsMap = new Map<string, GroupDetailData>();
+const _groupDetailFetchedAt = new Map<string, number>();
+const _rawGroupBalancesCache = new Map<string, { data: any[]; fetchedAt: number }>();
+const _inFlightGroupBalances = new Map<string, Promise<any[] | null>>();
+const _inFlightUserGroups = new Map<string, Promise<GroupListItem[]>>();
+const _inFlightGroupDetails = new Map<string, Promise<GroupDetailData>>();
+
+async function fetchSingleGroupBalances(
+  groupId: string,
+  token: string,
+  forceRefresh?: boolean
+): Promise<any[] | null> {
+  const existingInFlight = _inFlightGroupBalances.get(groupId);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  if (!forceRefresh) {
+    const cached = _rawGroupBalancesCache.get(groupId);
+    if (cached && Date.now() - cached.fetchedAt < CACHE_FRESH_TTL_MS) {
+      return cached.data;
+    }
+  }
+
+  let task: Promise<any[] | null> | null = null;
+  task = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/groups/${groupId}/balances`, {
+        headers: getAuthenticatedHeaders(token),
+      });
+      if (res.status === 401) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+      }
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => null);
+      if (!Array.isArray(json)) return null;
+      _rawGroupBalancesCache.set(groupId, { data: json, fetchedAt: Date.now() });
+      return json;
+    } catch {
+      return null;
+    } finally {
+      if (_inFlightGroupBalances.get(groupId) === task) {
+        _inFlightGroupBalances.delete(groupId);
+      }
+    }
+  })();
+
+  _inFlightGroupBalances.set(groupId, task);
+  return task;
+}
 
 export const groupService = {
   /**
@@ -256,8 +309,8 @@ export const groupService = {
             settlement.payerId === currentUserId
               ? exactAmount
               : settlement.payeeId === currentUserId
-              ? -exactAmount
-              : 0;
+                ? -exactAmount
+                : 0;
           return {
             ...g,
             userNetBalance: Math.round(((g.userNetBalance || 0) + delta) * 100) / 100,
@@ -437,132 +490,174 @@ export const groupService = {
     return [];
   },
 
+  async getGroupBalancesBatch(
+    groupIds: string[],
+    token: string,
+    forceRefresh?: boolean
+  ): Promise<Array<any[] | null>> {
+    if (groupIds.length === 0) return [];
+    return Promise.all(
+      groupIds.map((gId) => fetchSingleGroupBalances(gId, token, forceRefresh))
+    );
+  },
+
   /**
-   * Fetch all user groups with balance & cover images (SWR pattern).
+   * Fetch all user groups with balance & cover images (SWR pattern with in-flight deduplication).
    */
   async getUserGroups(options?: GetUserGroupsOptions): Promise<GroupListItem[]> {
-    const currentUser = await authService.getCachedUser();
-    const currentUserId = currentUser?.id || '';
+    const skipBalances = Boolean(options?.skipBalances);
+    const forceRefresh = Boolean(options?.forceRefresh);
+    const cacheSatisfied =
+      !forceRefresh &&
+      _cachedGroups.length > 0 &&
+      Date.now() - _groupsFetchedAt < CACHE_FRESH_TTL_MS &&
+      (skipBalances || _groupsIncludeBalances);
 
-    if (!options?.forceRefresh) {
+    if (cacheSatisfied) {
+      return _cachedGroups;
+    }
+
+    // Coalesce concurrent requests (prefer sharing an active full fetch over issuing a duplicate)
+    const fullForceKey = 'false:true';
+    const fullKey = `false:${forceRefresh}`;
+    const requestKey = `${skipBalances}:${forceRefresh}`;
+    const sharedInFlight =
+      _inFlightUserGroups.get(fullForceKey) ||
+      (!forceRefresh ? _inFlightUserGroups.get(fullKey) : undefined) ||
+      _inFlightUserGroups.get(requestKey);
+    if (sharedInFlight) {
+      return sharedInFlight;
+    }
+
+    let task: Promise<GroupListItem[]> | null = null;
+    task = (async () => {
+      const currentUser = await authService.getCachedUser();
+      const currentUserId = currentUser?.id || '';
+
+      try {
+        const token = await authService.getToken();
+
+        if (token) {
+          const res = await fetch(`${API_BASE_URL}/api/groups`, {
+            headers: getAuthenticatedHeaders(token),
+          });
+          if (res.status === 401) {
+            notifyUnauthorizedIfNeeded(res.status, token);
+          }
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data)) {
+              if (data.length > 0 && currentUserId) {
+                await demoService.dismissDemoMode(currentUserId);
+              }
+
+              let balanceResults: Array<any[] | null> = [];
+              if (!skipBalances && data.length > 0) {
+                balanceResults = await Promise.all(
+                  data.map((g: any) => fetchSingleGroupBalances(g.id, token, forceRefresh))
+                );
+              }
+
+              const mapped: GroupListItem[] = data.map((g: any, index: number) => {
+                const existingCached = _cachedGroups.find((cg) => cg.id === g.id);
+                let computedNet = existingCached?.userNetBalance ?? Number(g.userNetBalance || 0);
+
+                if (!skipBalances) {
+                  const balances = balanceResults[index];
+                  if (Array.isArray(balances)) {
+                    const myBalanceObj = balances.find(
+                      (b: any) => (b.user?.uid || b.user?.id) === currentUserId
+                    );
+                    computedNet = myBalanceObj
+                      ? Number(myBalanceObj.netBalance || 0)
+                      : Number(g.userNetBalance || 0);
+                  }
+                }
+
+                return {
+                  id: g.id || `g_${index}`,
+                  name: g.name,
+                  description: g.description,
+                  coverImageUrl:
+                    g.coverImageUrl ||
+                    settingsService.getCachedGroupCoverImages()[
+                      index % (settingsService.getCachedGroupCoverImages().length || 1)
+                    ] ||
+                    FALLBACK_GROUP_COVER_IMAGES[0],
+                  categoryIcon: g.categoryIcon || 'Users',
+                  membersCount: g.members?.length || 1,
+                  members: (g.members || []).map((m: any) => ({
+                    id: m.uid || m.id,
+                    name: m.firstName
+                      ? `${m.firstName} ${m.lastName || ''}`.trim()
+                      : m.name || 'Member',
+                    avatarUrl: m.avatarUrl,
+                  })),
+                  totalExpenses: g.totalExpenses || 0,
+                  userNetBalance: computedNet,
+                  archived: !!g.archivedAt,
+                  updatedAt: g.updatedAt,
+                  createdAt: g.createdAt,
+                };
+              });
+
+              _cachedGroups = mapped;
+              _groupsFetchedAt = Date.now();
+              _groupsIncludeBalances = !skipBalances || _groupsIncludeBalances;
+              if (currentUserId) {
+                await storageService.setItem(STORAGE_KEYS.GROUPS(currentUserId), mapped);
+              }
+
+              if (mapped.length > 0) {
+                return mapped;
+              }
+
+              // Server verified that user has 0 groups
+              const isDemoActive = currentUserId ? await demoService.isDemoModeActive(currentUserId) : false;
+              if (isDemoActive) {
+                return demoService.getDemoGroups(currentUser?.name);
+              }
+
+              return [];
+            }
+          }
+        }
+      } catch {
+        // Offline fallback
+      }
+
       if (_cachedGroups.length > 0) {
         return _cachedGroups;
       }
-      const offlineGroups = await storageService.getItem<GroupListItem[]>(STORAGE_KEYS.GROUPS(currentUserId));
-      if (offlineGroups && offlineGroups.length > 0) {
-        _cachedGroups = offlineGroups;
-        return offlineGroups;
-      }
-    }
 
-    try {
-      const token = await authService.getToken();
-
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/groups`, {
-          headers: getAuthenticatedHeaders(token),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data)) {
-            if (data.length > 0) {
-              await demoService.dismissDemoMode(currentUserId);
-            }
-
-            let balanceResults: PromiseSettledResult<any>[] = [];
-            if (!options?.skipBalances && data.length > 0) {
-              balanceResults = await Promise.allSettled(
-                data.map((g: any) =>
-                  fetch(`${API_BASE_URL}/api/groups/${g.id}/balances`, {
-                    headers: getAuthenticatedHeaders(token),
-                  }).then((r) => (r.ok ? r.json() : []))
-                )
-              );
-            }
-
-            const mapped: GroupListItem[] = data.map((g: any, index: number) => {
-              const existingCached = _cachedGroups.find((cg) => cg.id === g.id);
-              let computedNet = existingCached?.userNetBalance ?? Number(g.userNetBalance || 0);
-
-              if (!options?.skipBalances) {
-                const balances =
-                  balanceResults[index]?.status === 'fulfilled' &&
-                  Array.isArray(balanceResults[index].value)
-                    ? balanceResults[index].value
-                    : [];
-                const myBalanceObj = balances.find(
-                  (b: any) => (b.user?.uid || b.user?.id) === currentUserId
-                );
-                computedNet = myBalanceObj
-                  ? Number(myBalanceObj.netBalance || 0)
-                  : Number(g.userNetBalance || 0);
-              }
-
-              return {
-                id: g.id || `g_${index}`,
-                name: g.name,
-                description: g.description,
-                coverImageUrl:
-                  g.coverImageUrl ||
-                  settingsService.getCachedGroupCoverImages()[
-                    index % (settingsService.getCachedGroupCoverImages().length || 1)
-                  ] ||
-                  FALLBACK_GROUP_COVER_IMAGES[0],
-                categoryIcon: g.categoryIcon || 'Users',
-                membersCount: g.members?.length || 1,
-                members: (g.members || []).map((m: any) => ({
-                  id: m.uid || m.id,
-                  name: m.firstName
-                    ? `${m.firstName} ${m.lastName || ''}`.trim()
-                    : m.name || 'Member',
-                  avatarUrl: m.avatarUrl,
-                })),
-                totalExpenses: g.totalExpenses || 0,
-                userNetBalance: computedNet,
-                archived: !!g.archivedAt,
-                updatedAt: g.updatedAt,
-                createdAt: g.createdAt,
-              };
-            });
-
-            _cachedGroups = mapped;
-            await storageService.setItem(STORAGE_KEYS.GROUPS(currentUserId), mapped);
-
-            if (mapped.length > 0) {
-              return mapped;
-            }
-
-            // Server verified that user has 0 groups
-            const isDemoActive = await demoService.isDemoModeActive(currentUserId);
-            if (isDemoActive) {
-              return demoService.getDemoGroups(currentUser?.name);
-            }
-
-            return [];
-          }
+      if (currentUserId) {
+        const offlineGroups = await storageService.getItem<GroupListItem[]>(STORAGE_KEYS.GROUPS(currentUserId));
+        if (offlineGroups && offlineGroups.length > 0) {
+          _cachedGroups = offlineGroups;
+          return offlineGroups;
         }
       }
-    } catch {
-      // Offline fallback
-    }
 
-    const offlineGroups = await storageService.getItem<GroupListItem[]>(STORAGE_KEYS.GROUPS(currentUserId));
-    if (offlineGroups && offlineGroups.length > 0) {
-      _cachedGroups = offlineGroups;
-      return offlineGroups;
-    }
+      const isDemoActive = currentUserId ? await demoService.isDemoModeActive(currentUserId) : false;
+      if (isDemoActive) {
+        return demoService.getDemoGroups(currentUser?.name);
+      }
 
-    const isDemoActive = await demoService.isDemoModeActive(currentUserId);
-    if (isDemoActive) {
-      return demoService.getDemoGroups(currentUser?.name);
-    }
+      return [];
+    })();
 
-    return [];
+    _inFlightUserGroups.set(requestKey, task);
+    try {
+      return await task;
+    } finally {
+      if (_inFlightUserGroups.get(requestKey) === task) {
+        _inFlightUserGroups.delete(requestKey);
+      }
+    }
   },
 
   /**
    * Fetch complete group details, expenses, balances, budget, and activity.
-   * If backend is not available locally, returns real matching data for the requested group.
    */
   async getGroupDetails(groupId: string, options?: { forceRefresh?: boolean }): Promise<GroupDetailData> {
     if (groupId.startsWith('demo_')) {
@@ -574,77 +669,98 @@ export const groupService = {
       }
     }
 
-    const currentUser = await authService.getCachedUser();
-    const currentUserId = currentUser?.id || 'u1';
-
-    if (!options?.forceRefresh) {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    if (!forceRefresh) {
       const inMemory = _groupDetailsMap.get(groupId);
-      if (inMemory) return inMemory;
-
-      const stored = await storageService.getItem<GroupDetailData>(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUserId));
-      if (stored) {
-        _groupDetailsMap.set(groupId, stored);
-        return stored;
+      const fetchedAt = _groupDetailFetchedAt.get(groupId) || 0;
+      if (inMemory && Date.now() - fetchedAt < CACHE_FRESH_TTL_MS) {
+        return inMemory;
       }
     }
 
-    const token = await authService.getToken();
+    const forceKey = `true:${groupId}`;
+    const requestKey = `${forceRefresh}:${groupId}`;
+    const shared =
+      _inFlightGroupDetails.get(forceKey) ||
+      (!forceRefresh ? _inFlightGroupDetails.get(requestKey) : undefined) ||
+      _inFlightGroupDetails.get(requestKey);
+    if (shared) {
+      return shared;
+    }
 
-    try {
-      if (token) {
-        const headers = getAuthenticatedHeaders(token);
+    let task: Promise<GroupDetailData> | null = null;
+    task = (async () => {
+      const currentUser = await authService.getCachedUser();
+      const currentUserId = currentUser?.id || '';
+      const token = await authService.getToken();
 
-        const [groupRes, expensesRes, balancesRes, historyRes, settlementsRes] = await Promise.allSettled([
-          fetch(`${API_BASE_URL}/api/groups/${groupId}`, { headers }),
-          fetch(`${API_BASE_URL}/api/expenses?groupId=${groupId}`, { headers }),
-          fetch(`${API_BASE_URL}/api/groups/${groupId}/balances`, { headers }),
-          fetch(`${API_BASE_URL}/api/history?groupId=${groupId}`, { headers }),
-          fetch(`${API_BASE_URL}/api/settlements?groupId=${groupId}`, { headers }),
-        ]);
+      try {
+        if (token) {
+          const headers = getAuthenticatedHeaders(token);
 
-        if (groupRes.status === 'fulfilled' && groupRes.value.ok) {
-          const groupData = await groupRes.value.json();
-          const expensesData = expensesRes.status === 'fulfilled' && expensesRes.value.ok ? await expensesRes.value.json() : [];
-          const balancesData = balancesRes.status === 'fulfilled' && balancesRes.value.ok ? await balancesRes.value.json() : [];
-          const historyData = historyRes.status === 'fulfilled' && historyRes.value.ok ? await historyRes.value.json() : [];
-          const settlementsData = settlementsRes.status === 'fulfilled' && settlementsRes.value.ok ? await settlementsRes.value.json() : [];
+          const [groupRes, expensesRes, balancesRes, historyRes, settlementsRes] = await Promise.allSettled([
+            fetch(`${API_BASE_URL}/api/groups/${groupId}`, { headers }),
+            fetch(`${API_BASE_URL}/api/expenses?groupId=${groupId}`, { headers }),
+            fetch(`${API_BASE_URL}/api/groups/${groupId}/balances`, { headers }),
+            fetch(`${API_BASE_URL}/api/history?groupId=${groupId}`, { headers }),
+            fetch(`${API_BASE_URL}/api/settlements?groupId=${groupId}`, { headers }),
+          ]);
+
+          if (groupRes.status === 'fulfilled' && groupRes.value.status === 401) {
+            notifyUnauthorizedIfNeeded(401, token);
+          }
+
+          if (groupRes.status === 'fulfilled' && groupRes.value.ok) {
+            const groupData = await groupRes.value.json();
+            const expensesOk = expensesRes.status === 'fulfilled' && expensesRes.value.ok;
+            const balancesOk = balancesRes.status === 'fulfilled' && balancesRes.value.ok;
+            const expensesData = expensesOk ? await expensesRes.value.json() : [];
+            const balancesData = balancesOk ? await balancesRes.value.json() : [];
+            const historyData = historyRes.status === 'fulfilled' && historyRes.value.ok ? await historyRes.value.json() : [];
+            const settlementsData = settlementsRes.status === 'fulfilled' && settlementsRes.value.ok ? await settlementsRes.value.json() : [];
+            if (balancesOk && Array.isArray(balancesData)) {
+              _rawGroupBalancesCache.set(groupId, { data: balancesData, fetchedAt: Date.now() });
+            }
+            if (!expensesOk && !balancesOk) {
+              throw new Error('Partial group fetch failure');
+            }
 
           const creatorId = groupData.createdById || groupData.createdBy?.uid || groupData.createdBy?.id || '';
 
           // Map members and net balances
           const members: GroupMember[] = Array.isArray(balancesData) && balancesData.length > 0
             ? balancesData.map((b: any) => {
-                const uid = b.user?.uid || b.user?.id || 'm';
-                const rawName = b.user?.firstName
-                  ? `${b.user.firstName} ${b.user.lastName || ''}`.trim()
-                  : b.user?.name;
-                const isViewer = uid === currentUserId;
-                return {
-                  id: uid,
-                  name: rawName || (isViewer ? 'You' : 'Member'),
-                  email: b.user?.email,
-                  avatarUrl: b.user?.avatarUrl,
-                  upiId: b.user?.upiId || (isViewer ? currentUser?.upiId : undefined),
-                  netBalance: Number(b.netBalance || 0),
-                  isCreator: uid === creatorId,
-                };
-              })
+              const uid = b.user?.uid || b.user?.id || 'm';
+              const rawName = b.user?.firstName
+                ? `${b.user.firstName} ${b.user.lastName || ''}`.trim()
+                : b.user?.name;
+              const isViewer = uid === currentUserId;
+              return {
+                id: uid,
+                name: rawName || (isViewer ? 'You' : 'Member'),
+                email: b.user?.email,
+                avatarUrl: b.user?.avatarUrl,
+                upiId: b.user?.upiId || (isViewer ? currentUser?.upiId : undefined),
+                netBalance: Number(b.netBalance || 0),
+                isCreator: uid === creatorId,
+              };
+            })
             : (groupData.members || []).map((m: any) => {
-                const uid = m.uid || m.id;
-                const rawName = m.firstName
-                  ? `${m.firstName} ${m.lastName || ''}`.trim()
-                  : m.name;
-                const isViewer = uid === currentUserId;
-                return {
-                  id: uid,
-                  name: rawName || (isViewer ? 'You' : 'Member'),
-                  email: m.email,
-                  avatarUrl: m.avatarUrl,
-                  upiId: m.upiId || (isViewer ? currentUser?.upiId : undefined),
-                  netBalance: 0,
-                  isCreator: uid === creatorId,
-                };
-              });
+              const uid = m.uid || m.id;
+              const rawName = m.firstName
+                ? `${m.firstName} ${m.lastName || ''}`.trim()
+                : m.name;
+              const isViewer = uid === currentUserId;
+              return {
+                id: uid,
+                name: rawName || (isViewer ? 'You' : 'Member'),
+                email: m.email,
+                avatarUrl: m.avatarUrl,
+                upiId: m.upiId || (isViewer ? currentUser?.upiId : undefined),
+                netBalance: 0,
+                isCreator: uid === creatorId,
+              };
+            });
 
           // Compute simplified debts via @splitit/core
           const coreDebts = simplifyDebts(
@@ -665,86 +781,86 @@ export const groupService = {
           // Map expenses
           const expenses: GroupExpense[] = Array.isArray(expensesData)
             ? expensesData.map((e: any) => {
-                const firstPayer = e.payers?.[0];
-                const payerId = firstPayer?.user?.uid || firstPayer?.userId || e.expenseCreatorId || 'unknown';
-                const payerName = payerId === currentUserId
-                  ? 'You'
-                  : (firstPayer?.user?.firstName
-                      ? `${firstPayer.user.firstName} ${firstPayer.user.lastName || ''}`.trim()
-                      : firstPayer?.user?.name || e.expenseCreator?.firstName || 'Member');
+              const firstPayer = e.payers?.[0];
+              const payerId = firstPayer?.user?.uid || firstPayer?.userId || e.expenseCreatorId || 'unknown';
+              const payerName = payerId === currentUserId
+                ? 'You'
+                : (firstPayer?.user?.firstName
+                  ? `${firstPayer.user.firstName} ${firstPayer.user.lastName || ''}`.trim()
+                  : firstPayer?.user?.name || e.expenseCreator?.firstName || 'Member');
 
-                const myParticipants = (e.participants || []).filter(
-                  (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
-                );
-                const myPayers = (e.payers || []).filter(
-                  (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
-                );
+              const myParticipants = (e.participants || []).filter(
+                (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
+              );
+              const myPayers = (e.payers || []).filter(
+                (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
+              );
 
-                const myPaid = myPayers.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
-                const myOwed = myParticipants.reduce((sum: number, p: any) => sum + (Number(p.amountOwed) || 0), 0);
-                const isPayer = myPayers.length > 0 || myPaid > 0;
-                const isParticipant = myParticipants.length > 0;
+              const myPaid = myPayers.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+              const myOwed = myParticipants.reduce((sum: number, p: any) => sum + (Number(p.amountOwed) || 0), 0);
+              const isPayer = myPayers.length > 0 || myPaid > 0;
+              const isParticipant = myParticipants.length > 0;
 
-                const net = myPaid - myOwed;
-                let yourShare = 0;
-                let yourImpact: 'get' | 'owe' | 'none' = 'none';
-                let userShareStatus: 'lent' | 'owe' | 'no_balance' | 'not_involved' = 'not_involved';
+              const net = myPaid - myOwed;
+              let yourShare = 0;
+              let yourImpact: 'get' | 'owe' | 'none' = 'none';
+              let userShareStatus: 'lent' | 'owe' | 'no_balance' | 'not_involved' = 'not_involved';
 
-                if (net > 0.01) {
-                  yourShare = net;
-                  yourImpact = 'get';
-                  userShareStatus = 'lent';
-                } else if (net < -0.01) {
-                  yourShare = Math.abs(net);
-                  yourImpact = 'owe';
-                  userShareStatus = 'owe';
-                } else if (isPayer || isParticipant) {
-                  yourShare = 0;
-                  yourImpact = 'none';
-                  userShareStatus = 'no_balance';
-                } else {
-                  yourShare = 0;
-                  yourImpact = 'none';
-                  userShareStatus = 'not_involved';
-                }
+              if (net > 0.01) {
+                yourShare = net;
+                yourImpact = 'get';
+                userShareStatus = 'lent';
+              } else if (net < -0.01) {
+                yourShare = Math.abs(net);
+                yourImpact = 'owe';
+                userShareStatus = 'owe';
+              } else if (isPayer || isParticipant) {
+                yourShare = 0;
+                yourImpact = 'none';
+                userShareStatus = 'no_balance';
+              } else {
+                yourShare = 0;
+                yourImpact = 'none';
+                userShareStatus = 'not_involved';
+              }
 
-                const validDate = safeValidDate(e.date, e.createdAt);
-                const formattedDate = validDate.toLocaleDateString('en-IN', {
-                  month: 'short',
-                  day: 'numeric',
-                });
+              const validDate = safeValidDate(e.date, e.createdAt);
+              const formattedDate = validDate.toLocaleDateString('en-IN', {
+                month: 'short',
+                day: 'numeric',
+              });
 
-                  const subCategory = typeof e.category === 'string' ? e.category : e.category?.sub || 'Other';
-                  const masterCategory =
-                    e.masterCategory ||
-                    (typeof e.category === 'object' ? e.category?.master : undefined) ||
-                    settingsService.getMasterCategory(subCategory) ||
-                    'Uncategorized';
+              const subCategory = typeof e.category === 'string' ? e.category : e.category?.sub || 'Other';
+              const masterCategory =
+                e.masterCategory ||
+                (typeof e.category === 'object' ? e.category?.master : undefined) ||
+                settingsService.getMasterCategory(subCategory) ||
+                'Uncategorized';
 
-                  return {
-                    id: e.id,
-                    title: e.description || e.title || 'Expense',
-                    amount: Number(e.amount || 0),
-                    currency: e.currency || 'INR',
-                    paidById: payerId,
-                    paidByName: payerName,
-                    date: formattedDate,
-                    rawDate: validDate.toISOString(),
-                    category: {
-                      master: masterCategory,
-                      sub: subCategory,
-                    },
-                  yourShare,
-                  yourImpact,
-                  userShareStatus,
-                  netAmount: net,
-                  payers: e.payers,
-                  participants: e.participants,
-                  splitType: e.splitType || undefined,
-                  notes: e.notes || undefined,
-                  receiptImageUrl: e.receiptImageUrl || undefined,
-                };
-              })
+              return {
+                id: e.id,
+                title: e.description || e.title || 'Expense',
+                amount: Number(e.amount || 0),
+                currency: e.currency || 'INR',
+                paidById: payerId,
+                paidByName: payerName,
+                date: formattedDate,
+                rawDate: validDate.toISOString(),
+                category: {
+                  master: masterCategory,
+                  sub: subCategory,
+                },
+                yourShare,
+                yourImpact,
+                userShareStatus,
+                netAmount: net,
+                payers: e.payers,
+                participants: e.participants,
+                splitType: e.splitType || undefined,
+                notes: e.notes || undefined,
+                receiptImageUrl: e.receiptImageUrl || undefined,
+              };
+            })
             : [];
 
           // Map budget with full analytical parity
@@ -791,81 +907,81 @@ export const groupService = {
           // Map activities (backward compatibility)
           const activities: GroupActivityItem[] = Array.isArray(historyData)
             ? historyData.slice(0, 30).map((h: any) => ({
-                id: h.id || `act_${Math.random()}`,
-                type: h.type || h.eventType || 'expense_created',
-                actorName: h.actor?.firstName
-                  ? `${h.actor.firstName} ${h.actor.lastName || ''}`.trim()
-                  : h.actor?.name || 'Someone',
-                description: h.description || 'Activity recorded',
-                timeAgo: h.createdAt || h.timestamp ? new Date(h.createdAt || h.timestamp).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }) : 'Recently',
-                diffData: h.data?.diffData,
-              }))
+              id: h.id || `act_${Math.random()}`,
+              type: h.type || h.eventType || 'expense_created',
+              actorName: h.actor?.firstName
+                ? `${h.actor.firstName} ${h.actor.lastName || ''}`.trim()
+                : h.actor?.name || 'Someone',
+              description: h.description || 'Activity recorded',
+              timeAgo: h.createdAt || h.timestamp ? new Date(h.createdAt || h.timestamp).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }) : 'Recently',
+              diffData: h.data?.diffData,
+            }))
             : [];
 
           // Map full HistoryEvent items matching website
           const history: HistoryEventItem[] = Array.isArray(historyData)
             ? historyData.map((h: any) => ({
-                id: h.id || `hist_${Math.random()}`,
-                groupId: h.groupId || groupId,
-                eventType: h.eventType || h.type || 'expense_created',
-                timestamp: h.timestamp || h.createdAt || new Date().toISOString(),
-                actor: {
-                  uid: h.actor?.uid || h.actor?.id || h.actorId || '',
-                  firstName: h.actor?.firstName,
-                  lastName: h.actor?.lastName,
-                  email: h.actor?.email,
-                  avatarUrl: h.actor?.avatarUrl,
-                  role: h.actor?.role,
-                  name: h.actor?.name || (h.actor?.firstName ? `${h.actor.firstName} ${h.actor.lastName || ''}`.trim() : 'Member'),
-                },
-                description: h.description || 'Activity recorded',
-                data: h.data || {},
-                restored: Boolean(h.restored),
-              }))
+              id: h.id || `hist_${Math.random()}`,
+              groupId: h.groupId || groupId,
+              eventType: h.eventType || h.type || 'expense_created',
+              timestamp: h.timestamp || h.createdAt || new Date().toISOString(),
+              actor: {
+                uid: h.actor?.uid || h.actor?.id || h.actorId || '',
+                firstName: h.actor?.firstName,
+                lastName: h.actor?.lastName,
+                email: h.actor?.email,
+                avatarUrl: h.actor?.avatarUrl,
+                role: h.actor?.role,
+                name: h.actor?.name || (h.actor?.firstName ? `${h.actor.firstName} ${h.actor.lastName || ''}`.trim() : 'Member'),
+              },
+              description: h.description || 'Activity recorded',
+              data: h.data || {},
+              restored: Boolean(h.restored),
+            }))
             : [];
 
           // Map settlements
           const settlements: GroupSettlementItem[] = Array.isArray(settlementsData)
             ? settlementsData.map((s: any) => {
-                const payerId = s.paidBy?.uid || s.paidBy?.id || s.paidById || s.payerId || '';
-                const payeeId = s.paidTo?.uid || s.paidTo?.id || s.paidToId || s.payeeId || '';
-                const payerName =
-                  payerId === currentUserId
-                    ? 'You'
-                    : s.paidBy?.firstName
+              const payerId = s.paidBy?.uid || s.paidBy?.id || s.paidById || s.payerId || '';
+              const payeeId = s.paidTo?.uid || s.paidTo?.id || s.paidToId || s.payeeId || '';
+              const payerName =
+                payerId === currentUserId
+                  ? 'You'
+                  : s.paidBy?.firstName
                     ? `${s.paidBy.firstName} ${s.paidBy.lastName || ''}`.trim()
                     : s.paidBy?.name || s.payerName || 'Member';
-                const payeeName =
-                  payeeId === currentUserId
-                    ? 'You'
-                    : s.paidTo?.firstName
+              const payeeName =
+                payeeId === currentUserId
+                  ? 'You'
+                  : s.paidTo?.firstName
                     ? `${s.paidTo.firstName} ${s.paidTo.lastName || ''}`.trim()
                     : s.paidTo?.name || s.payeeName || 'Member';
 
-                const rawDate = safeValidDate(s.date, s.createdAt);
-                const formattedDate = rawDate.toLocaleDateString('en-IN', {
-                  month: 'short',
-                  day: 'numeric',
-                });
+              const rawDate = safeValidDate(s.date, s.createdAt);
+              const formattedDate = rawDate.toLocaleDateString('en-IN', {
+                month: 'short',
+                day: 'numeric',
+              });
 
-                return {
-                  id: s.id,
-                  groupId: s.groupId || groupId,
-                  amount: Number(s.amount || 0),
-                  currency: s.currency || 'INR',
-                  date: formattedDate,
-                  rawDate: rawDate.toISOString(),
-                  payerId,
-                  payerName,
-                  payerAvatarUrl: s.paidBy?.avatarUrl,
-                  payeeId,
-                  payeeName,
-                  payeeAvatarUrl: s.paidTo?.avatarUrl,
-                  notes: s.notes || undefined,
-                  method: s.method || 'cash',
-                  createdAt: s.createdAt,
-                };
-              })
+              return {
+                id: s.id,
+                groupId: s.groupId || groupId,
+                amount: Number(s.amount || 0),
+                currency: s.currency || 'INR',
+                date: formattedDate,
+                rawDate: rawDate.toISOString(),
+                payerId,
+                payerName,
+                payerAvatarUrl: s.paidBy?.avatarUrl,
+                payeeId,
+                payeeName,
+                payeeAvatarUrl: s.paidTo?.avatarUrl,
+                notes: s.notes || undefined,
+                method: s.method || 'cash',
+                createdAt: s.createdAt,
+              };
+            })
             : [];
 
           const detailResult: GroupDetailData = {
@@ -900,11 +1016,15 @@ export const groupService = {
 
           // Cache group details offline and in-memory
           _groupDetailsMap.set(groupId, detailResult);
-          await storageService.setItem(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUserId), detailResult);
+          _groupDetailFetchedAt.set(groupId, Date.now());
+          if (currentUserId) {
+            await storageService.setItem(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUserId), detailResult);
+          }
 
           // Proactively warm absent detail caches without overwriting full fetched records
           const activeSym = getActiveCurrencySymbol();
-          await Promise.all([
+          if (currentUserId) {
+            await Promise.all([
             ...expenses.map(async (exp) => {
               const cacheKey = STORAGE_KEYS.EXPENSE_DETAIL(exp.id, currentUserId);
               const existing = await storageService.getItem(cacheKey);
@@ -977,6 +1097,7 @@ export const groupService = {
               });
             }),
           ]);
+          }
 
           return detailResult;
         }
@@ -985,15 +1106,22 @@ export const groupService = {
       // Backend request failed or offline
     }
 
+    const inMemoryFallback = _groupDetailsMap.get(groupId);
+    if (inMemoryFallback) {
+      return inMemoryFallback;
+    }
+
     // Check offline storage before falling back to defaults
-    const offlineGroup = await storageService.getItem<GroupDetailData>(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUserId));
+    const offlineGroup = currentUserId
+      ? await storageService.getItem<GroupDetailData>(STORAGE_KEYS.GROUP_DETAIL(groupId, currentUserId))
+      : null;
     if (offlineGroup) {
       _groupDetailsMap.set(groupId, offlineGroup);
       return offlineGroup;
     }
 
     // Match requested group by ID from active user groups
-    const allUserGroups = await this.getUserGroups();
+    const allUserGroups = await this.getUserGroups({ skipBalances: true });
     const matching = allUserGroups.find((g) => g.id === groupId);
 
     const baseMembers: GroupMember[] = (matching?.members || []).map((m) => ({
@@ -1030,6 +1158,16 @@ export const groupService = {
 
     // Return best-effort offline summary without poisoning in-memory cache with empty expenses/settlements
     return fallbackResult;
+    })();
+
+    _inFlightGroupDetails.set(requestKey, task);
+    try {
+      return await task;
+    } finally {
+      if (_inFlightGroupDetails.get(requestKey) === task) {
+        _inFlightGroupDetails.delete(requestKey);
+      }
+    }
   },
 
   /**
@@ -1515,25 +1653,44 @@ export const groupService = {
   },
   invalidateCache(groupId?: string): void {
     _cachedGroups = [];
+    _groupsFetchedAt = 0;
+    _groupsIncludeBalances = false;
+    _inFlightUserGroups.clear();
     if (groupId) {
       _groupDetailsMap.delete(groupId);
+      _groupDetailFetchedAt.delete(groupId);
+      _rawGroupBalancesCache.delete(groupId);
+      _inFlightGroupBalances.delete(groupId);
+      _inFlightGroupDetails.delete(`true:${groupId}`);
+      _inFlightGroupDetails.delete(`false:${groupId}`);
     } else {
       _groupDetailsMap.clear();
+      _groupDetailFetchedAt.clear();
+      _rawGroupBalancesCache.clear();
+      _inFlightGroupBalances.clear();
+      _inFlightGroupDetails.clear();
     }
     authService.getCachedUser().then((user) => {
       if (!user?.id) return;
-      storageService.removeItem(STORAGE_KEYS.GROUPS(user.id)).catch(() => {});
+      storageService.removeItem(STORAGE_KEYS.GROUPS(user.id)).catch(() => { });
       if (groupId) {
-        storageService.removeItem(STORAGE_KEYS.GROUP_DETAIL(groupId, user.id)).catch(() => {});
+        storageService.removeItem(STORAGE_KEYS.GROUP_DETAIL(groupId, user.id)).catch(() => { });
       }
-    }).catch(() => {});
+    }).catch(() => { });
   },
   clearCache(): void {
     _cachedGroups = [];
+    _groupsFetchedAt = 0;
+    _groupsIncludeBalances = false;
     _groupDetailsMap.clear();
+    _groupDetailFetchedAt.clear();
+    _rawGroupBalancesCache.clear();
+    _inFlightGroupBalances.clear();
+    _inFlightUserGroups.clear();
+    _inFlightGroupDetails.clear();
     authService.getCachedUser().then((user) => {
       if (!user?.id) return;
-      storageService.removeItem(STORAGE_KEYS.GROUPS(user.id)).catch(() => {});
-    }).catch(() => {});
+      storageService.removeItem(STORAGE_KEYS.GROUPS(user.id)).catch(() => { });
+    }).catch(() => { });
   },
 };

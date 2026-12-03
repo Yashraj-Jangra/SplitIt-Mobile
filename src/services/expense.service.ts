@@ -124,8 +124,13 @@ export interface ExpenseDetailModel {
   logs: ExpenseHistoryLog[];
 }
 
+const EXPENSE_CACHE_FRESH_TTL_MS = 15_000;
+const PREWARM_EXPENSE_DETAIL_COUNT = 20;
+
 const _commentsCache = new Map<string, ExpenseHistoryLog[]>();
 let _cachedUserExpenses: UserTransactionItem[] = [];
+let _userExpensesFetchedAt = 0;
+let _inFlightUserExpenses: Promise<UserTransactionItem[]> | null = null;
 const _cachedExpenseDetailsMap = new Map<string, ExpenseDetailModel>();
 
 /**
@@ -231,54 +236,72 @@ export const expenseService = {
    * Fetch recent expenses for the authenticated user across all groups.
    */
   async getUserExpenses(limit: number = 20, options?: { forceRefresh?: boolean }): Promise<UserTransactionItem[]> {
-    try {
-      const token = await authService.getToken();
-      const currentUser = await authService.getCachedUser();
-      const currentUserId = currentUser?.id || '';
+    const forceRefresh = Boolean(options?.forceRefresh);
+    if (
+      !forceRefresh &&
+      _cachedUserExpenses.length > 0 &&
+      Date.now() - _userExpensesFetchedAt < EXPENSE_CACHE_FRESH_TTL_MS
+    ) {
+      return _cachedUserExpenses.slice(0, limit);
+    }
 
-      if (!options?.forceRefresh && _cachedUserExpenses.length > 0) {
-        return _cachedUserExpenses.slice(0, limit);
-      }
+    if (_inFlightUserExpenses && !forceRefresh) {
+      const list = await _inFlightUserExpenses;
+      return list.slice(0, limit);
+    }
 
-      if (!token) {
-        const cached = await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId));
-        if (cached && cached.length > 0) return cached;
-        const isDemoActive = await demoService.isDemoModeActive(currentUserId);
-        if (isDemoActive) return demoService.getDemoExpenses(currentUser?.name);
-        return [];
-      }
-
-      const res = await fetch(`${API_BASE_URL}/api/expenses`, {
-        headers: getAuthenticatedHeaders(token),
-      });
-
-      if (!res.ok) {
-        notifyUnauthorizedIfNeeded(res.status, token);
-        const cached = await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId));
-        if (cached && cached.length > 0) return cached;
-        const isDemoActive = await demoService.isDemoModeActive(currentUserId);
-        if (isDemoActive) return demoService.getDemoExpenses(currentUser?.name);
-        return [];
-      }
-
-      const raw = await res.json();
-      if (!Array.isArray(raw)) {
-        const cached = await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId));
-        if (cached && cached.length > 0) return cached;
-        const isDemoActive = await demoService.isDemoModeActive(currentUserId);
-        if (isDemoActive) return demoService.getDemoExpenses(currentUser?.name);
-        return [];
-      }
-
-      let groupNameMap = new Map<string, string>();
+    let task: Promise<UserTransactionItem[]> | null = null;
+    task = (async () => {
       try {
-        const userGroups = await groupService.getUserGroups();
-        groupNameMap = new Map(userGroups.map((g) => [g.id, g.name]));
-      } catch {
-        // Safe ignore
-      }
+        const token = await authService.getToken();
+        const currentUser = await authService.getCachedUser();
+        const currentUserId = currentUser?.id || '';
 
-      const mapped: UserTransactionItem[] = raw.slice(0, limit).map((e: any) => {
+        if (!token) {
+          const cached = currentUserId
+            ? await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId))
+            : null;
+          if (cached && cached.length > 0) return cached;
+          const isDemoActive = currentUserId ? await demoService.isDemoModeActive(currentUserId) : false;
+          if (isDemoActive) return demoService.getDemoExpenses(currentUser?.name);
+          return [];
+        }
+
+        const res = await fetch(`${API_BASE_URL}/api/expenses`, {
+          headers: getAuthenticatedHeaders(token),
+        });
+
+        if (!res.ok) {
+          notifyUnauthorizedIfNeeded(res.status, token);
+          const cached = currentUserId
+            ? await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId))
+            : null;
+          if (cached && cached.length > 0) return cached;
+          const isDemoActive = currentUserId ? await demoService.isDemoModeActive(currentUserId) : false;
+          if (isDemoActive) return demoService.getDemoExpenses(currentUser?.name);
+          return [];
+        }
+
+        const raw = await res.json();
+        if (!Array.isArray(raw)) {
+          const cached = currentUserId
+            ? await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId))
+            : null;
+          if (cached && cached.length > 0) return cached;
+          const isDemoActive = currentUserId ? await demoService.isDemoModeActive(currentUserId) : false;
+          if (isDemoActive) return demoService.getDemoExpenses(currentUser?.name);
+          return [];
+        }
+
+        let groupNameMap = new Map<string, string>();
+        try {
+          const userGroups = await groupService.getUserGroups({ skipBalances: true });
+          groupNameMap = new Map(userGroups.map((g) => [g.id, g.name]));
+        } catch {
+          // Safe ignore
+        }
+
+        const mapped: UserTransactionItem[] = raw.map((e: any) => {
         const firstPayer = e.payers?.[0];
         const payerId = firstPayer?.user?.uid || firstPayer?.userId || e.expenseCreatorId || '';
         const payerName = payerId === currentUserId
@@ -363,63 +386,79 @@ export const expenseService = {
         await demoService.dismissDemoMode(currentUserId);
       }
 
-      // Persist user transactions for instant offline rendering
-      _cachedUserExpenses = mapped;
-      await storageService.setItem(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId), mapped);
-
-      if (mapped.length === 0) {
-        const isDemoActive = await demoService.isDemoModeActive(currentUserId);
-        if (isDemoActive) {
-          return demoService.getDemoExpenses(currentUser?.name);
+        // Persist user transactions for instant offline rendering
+        _cachedUserExpenses = mapped;
+        _userExpensesFetchedAt = Date.now();
+        if (currentUserId) {
+          await storageService.setItem(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId), mapped);
         }
+
+        if (mapped.length === 0) {
+          const isDemoActive = currentUserId ? await demoService.isDemoModeActive(currentUserId) : false;
+          if (isDemoActive) {
+            return demoService.getDemoExpenses(currentUser?.name);
+          }
+          return [];
+        }
+
+        // Pre-warm individual expense detail caches only when not already stored (preserve true dates, splitType & full logs)
+        const activeSym = getActiveCurrencySymbol();
+        if (currentUserId) {
+          await Promise.all(
+            mapped.slice(0, PREWARM_EXPENSE_DETAIL_COUNT).map(async (item) => {
+              if (!item.payers || !item.participants || item.payers.length === 0) return;
+              const cacheKey = STORAGE_KEYS.EXPENSE_DETAIL(item.id, currentUserId);
+              const existing = await storageService.getItem<ExpenseDetailModel>(cacheKey);
+              if (existing) return;
+
+              const warmDetail: ExpenseDetailModel = buildSummaryExpenseDetail({
+                id: item.id,
+                groupId: item.groupId,
+                groupName: item.groupName,
+                title: item.title,
+                amount: item.amount,
+                currency: item.currency || 'INR',
+                date: item.date,
+                rawDate: item.rawDate,
+                splitType: item.splitType,
+                notes: item.notes,
+                receiptImageUrl: item.receiptImageUrl,
+                category: {
+                  master: item.masterCategory,
+                  sub: item.category,
+                },
+                paidByName: item.paidByName,
+                rawPayers: item.payers,
+                rawParticipants: item.participants,
+                currentUserId,
+                currencySymbol: activeSym,
+              });
+              await storageService.setItem(cacheKey, warmDetail);
+            })
+          );
+        }
+
+        return mapped;
+      } catch {
+        const currentUser = await authService.getCachedUser();
+        const currentUserId = currentUser?.id || '';
+        const cached = currentUserId
+          ? await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId))
+          : null;
+        if (cached && cached.length > 0) return cached;
+        const isDemoActive = currentUserId ? await demoService.isDemoModeActive(currentUserId) : false;
+        if (isDemoActive) return demoService.getDemoExpenses(currentUser?.name);
         return [];
+      } finally {
+        if (_inFlightUserExpenses === task) {
+          _inFlightUserExpenses = null;
+        }
       }
+    })();
 
-      // Pre-warm individual expense detail caches only when not already stored (preserve true dates, splitType & full logs)
-      const activeSym = getActiveCurrencySymbol();
-      await Promise.all(
-        mapped.map(async (item) => {
-          if (!item.payers || !item.participants || item.payers.length === 0) return;
-          const cacheKey = STORAGE_KEYS.EXPENSE_DETAIL(item.id, currentUserId);
-          const existing = await storageService.getItem<ExpenseDetailModel>(cacheKey);
-          if (existing) return;
-
-          const warmDetail: ExpenseDetailModel = buildSummaryExpenseDetail({
-            id: item.id,
-            groupId: item.groupId,
-            groupName: item.groupName,
-            title: item.title,
-            amount: item.amount,
-            currency: item.currency || 'INR',
-            date: item.date,
-            rawDate: item.rawDate,
-            splitType: item.splitType,
-            notes: item.notes,
-            receiptImageUrl: item.receiptImageUrl,
-            category: {
-              master: item.masterCategory,
-              sub: item.category,
-            },
-            paidByName: item.paidByName,
-            rawPayers: item.payers,
-            rawParticipants: item.participants,
-            currentUserId,
-            currencySymbol: activeSym,
-          });
-          await storageService.setItem(cacheKey, warmDetail);
-        })
-      );
-
-      return mapped;
-    } catch {
-      const currentUser = await authService.getCachedUser();
-      const currentUserId = currentUser?.id || '';
-      const cached = await storageService.getItem<UserTransactionItem[]>(STORAGE_KEYS.USER_TRANSACTIONS(currentUserId));
-      if (cached && cached.length > 0) return cached;
-      const isDemoActive = await demoService.isDemoModeActive(currentUserId);
-      if (isDemoActive) return demoService.getDemoExpenses(currentUser?.name);
-      return [];
-    }
+    _inFlightUserExpenses = task;
+    const all = await task;
+    return all.slice(0, limit);
   },
 
   /**
@@ -971,6 +1010,8 @@ export const expenseService = {
 
   clearCache(options?: { clearComments?: boolean }): void {
     _cachedUserExpenses = [];
+    _userExpensesFetchedAt = 0;
+    _inFlightUserExpenses = null;
     _cachedExpenseDetailsMap.clear();
     if (options?.clearComments) {
       _commentsCache.clear();
