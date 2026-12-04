@@ -18,9 +18,15 @@ import Animated, {
   interpolate,
   withSpring,
   withTiming,
+  cancelAnimation,
   runOnJS,
   Easing,
 } from 'react-native-reanimated';
+
+const OPEN_BACKDROP_DURATION_MS = 250;
+const CLOSE_BACKDROP_DURATION_MS = 180;
+const CLOSE_SHEET_DURATION_MS = 220;
+const CLOSE_FALLBACK_TIMEOUT_MS = 280;
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { THEME } from '../../constants/theme';
@@ -60,27 +66,43 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
   const { progress } = useReanimatedKeyboardAnimation();
 
   const [isModalOpen, setIsModalOpen] = useState(visible);
-  const [prevVisible, setPrevVisible] = useState(visible);
   const isClosingRef = useRef(false);
+  const animationEpochRef = useRef(0);
+  const closeFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const backdropOpacity = useSharedValue(0);
   const translateY = useSharedValue(500);
 
-  if (visible !== prevVisible) {
-    setPrevVisible(visible);
-    if (visible) {
-      setIsModalOpen(true);
-      isClosingRef.current = false;
+  const clearCloseFallbackTimer = useCallback(() => {
+    if (closeFallbackTimerRef.current) {
+      clearTimeout(closeFallbackTimerRef.current);
+      closeFallbackTimerRef.current = null;
     }
-  }
+  }, []);
+
+  const finalizeClose = useCallback(
+    (epoch: number, callback?: () => void) => {
+      if (animationEpochRef.current !== epoch) return;
+      animationEpochRef.current += 1;
+      clearCloseFallbackTimer();
+      isClosingRef.current = false;
+      setIsModalOpen(false);
+      callback?.();
+    },
+    [clearCloseFallbackTimer]
+  );
 
   const animateOpen = useCallback(() => {
+    animationEpochRef.current += 1;
+    clearCloseFallbackTimer();
+    cancelAnimation(backdropOpacity);
+    cancelAnimation(translateY);
     isClosingRef.current = false;
     setIsModalOpen(true);
     backdropOpacity.value = 0;
     translateY.value = 500;
     backdropOpacity.value = withTiming(1, {
-      duration: 250,
+      duration: OPEN_BACKDROP_DURATION_MS,
       easing: Easing.out(Easing.cubic),
     });
     translateY.value = withSpring(0, {
@@ -88,35 +110,45 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
       stiffness: 280,
       mass: 0.8,
     });
-  }, [backdropOpacity, translateY]);
+  }, [backdropOpacity, translateY, clearCloseFallbackTimer]);
 
-  const animateClose = useCallback((callback?: () => void) => {
-    if (isClosingRef.current) return;
-    isClosingRef.current = true;
-    Keyboard.dismiss();
+  const animateClose = useCallback(
+    (callback?: () => void) => {
+      if (isClosingRef.current) return;
+      isClosingRef.current = true;
+      const epoch = ++animationEpochRef.current;
+      clearCloseFallbackTimer();
+      Keyboard.dismiss();
 
-    backdropOpacity.value = withTiming(0, {
-      duration: 180,
-      easing: Easing.in(Easing.quad),
-    });
-    translateY.value = withTiming(550, {
-      duration: 220,
-      easing: Easing.in(Easing.cubic),
-    }, (finished) => {
-      if (finished) {
-        runOnJS(setIsModalOpen)(false);
-        if (callback) {
-          runOnJS(callback)();
+      closeFallbackTimerRef.current = setTimeout(() => {
+        finalizeClose(epoch, callback);
+      }, CLOSE_FALLBACK_TIMEOUT_MS);
+
+      backdropOpacity.value = withTiming(0, {
+        duration: CLOSE_BACKDROP_DURATION_MS,
+        easing: Easing.in(Easing.quad),
+      });
+      translateY.value = withTiming(
+        550,
+        {
+          duration: CLOSE_SHEET_DURATION_MS,
+          easing: Easing.in(Easing.cubic),
+        },
+        () => {
+          runOnJS(finalizeClose)(epoch, callback);
         }
-      }
-    });
-  }, [backdropOpacity, translateY]);
+      );
+    },
+    [backdropOpacity, translateY, clearCloseFallbackTimer, finalizeClose]
+  );
 
   const handleClose = useCallback(() => {
     if (!dismissible || isClosingRef.current) return;
     haptics.tap();
     animateClose(onClose);
   }, [dismissible, animateClose, onClose]);
+
+  const handleNonDismissibleBack = useCallback(() => {}, []);
 
   useEffect(() => {
     if (visible) {
@@ -125,6 +157,12 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
       animateClose();
     }
   }, [visible, isModalOpen, animateOpen, animateClose]);
+
+  useEffect(() => {
+    return () => {
+      clearCloseFallbackTimer();
+    };
+  }, [clearCloseFallbackTimer]);
 
   // Dedicated PanResponder for drag handle (claims immediately on touch start)
   const handlePanResponder = useMemo(
@@ -219,15 +257,16 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
     };
   });
 
-  if (!isModalOpen && !visible) return null;
+  const modalVisible = isModalOpen || visible;
+  if (!modalVisible) return null;
 
   return (
     <Modal
-      visible={isModalOpen}
+      visible={modalVisible}
       transparent
       animationType="none"
       statusBarTranslucent
-      onRequestClose={dismissible ? handleClose : undefined}
+      onRequestClose={dismissible ? handleClose : handleNonDismissibleBack}
     >
       <View style={styles.modalOverlay}>
         {/* Full-screen backdrop touchable to dismiss — purely fades in/out across the entire screen */}
