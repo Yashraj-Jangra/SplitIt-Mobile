@@ -90,12 +90,35 @@ export const UpdateModal = React.memo(function UpdateModal({
   // Tracks if user went to Android settings to authorize package install
   const waitingForSettingsReturnRef = useRef(false);
 
-  // Cancellation and lock tracking
+  // Cancellation, visibility, and mount tracking
   const isCancelledRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const isVisibleRef = useRef(visible);
+  isVisibleRef.current = visible;
   const [isCancelling, setIsCancelling] = useState(false);
 
   // Animated progress bar width
   const progressAnim = useSharedValue(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const openExternalUrlSafe = useCallback(async (url?: string | null) => {
+    if (!url) return;
+    try {
+      await Linking.openURL(url);
+    } catch {
+      if (isMountedRef.current && isVisibleRef.current) {
+        haptics.warning();
+        setErrorMessage('Unable to open the browser link on this device.');
+        setStep('ERROR');
+      }
+    }
+  }, []);
 
   // Reset state when modal is opened
   useEffect(() => {
@@ -113,9 +136,7 @@ export const UpdateModal = React.memo(function UpdateModal({
   // Core download & installation execution
   const executeDownloadAndInstall = useCallback(async () => {
     if (!updateInfo?.downloadUrl) {
-      if (updateInfo?.browserUrl) {
-        Linking.openURL(updateInfo.browserUrl);
-      }
+      await openExternalUrlSafe(updateInfo?.browserUrl);
       return;
     }
 
@@ -130,40 +151,43 @@ export const UpdateModal = React.memo(function UpdateModal({
       await updateService.downloadAndInstallUpdate(
         updateInfo.downloadUrl,
         (p) => {
-          if (isCancelledRef.current) return;
+          if (!isMountedRef.current || !isVisibleRef.current || isCancelledRef.current) return;
           setProgress(p);
           progressAnim.value = withTiming(p.percentage, {
             duration: 100,
             easing: Easing.linear,
           });
+        },
+        () => {
+          if (!isMountedRef.current || !isVisibleRef.current || isCancelledRef.current) return;
+          setStep('INSTALLING');
+          haptics.saveSuccess();
         }
       );
 
-      if (isCancelledRef.current) return;
+      if (!isMountedRef.current || !isVisibleRef.current || isCancelledRef.current) return;
 
-      // Installer opened
-      setStep('INSTALLING');
-      haptics.saveSuccess();
+      // Installer activity returned (user completed or dismissed OS dialog) — reset spinner cleanly
+      setStep('IDLE');
     } catch (err: unknown) {
-      if (isCancelledRef.current) return;
+      if (!isMountedRef.current || !isVisibleRef.current || isCancelledRef.current) return;
       const msg = err instanceof Error ? err.message : 'Update installation failed.';
       setErrorMessage(msg);
       setStep('ERROR');
       haptics.warning();
     }
-  }, [updateInfo, progressAnim]);
+  }, [updateInfo, progressAnim, openExternalUrlSafe]);
 
   // Handle user tapping "Update & Install" from IDLE view
   const handleStartUpdate = useCallback(async () => {
     if (Platform.OS !== 'android') {
-      if (updateInfo?.browserUrl) {
-        Linking.openURL(updateInfo.browserUrl);
-      }
+      await openExternalUrlSafe(updateInfo?.browserUrl);
       return;
     }
 
     // Check if permission explanation has already been acknowledged
     const hasSeenGuide = await updateService.isPermissionGuideAcknowledged();
+    if (!isMountedRef.current || !isVisibleRef.current) return;
     if (!hasSeenGuide) {
       haptics.tap();
       setStep('PERMISSION_GUIDE');
@@ -171,7 +195,7 @@ export const UpdateModal = React.memo(function UpdateModal({
     }
 
     await executeDownloadAndInstall();
-  }, [updateInfo, executeDownloadAndInstall]);
+  }, [updateInfo, executeDownloadAndInstall, openExternalUrlSafe]);
 
   // Open Android System Settings for SplitIt's "Install unknown apps"
   const handleOpenSettings = useCallback(async () => {
@@ -224,10 +248,8 @@ export const UpdateModal = React.memo(function UpdateModal({
 
   const handleBrowserFallback = useCallback(() => {
     haptics.tap();
-    if (updateInfo?.browserUrl) {
-      Linking.openURL(updateInfo.browserUrl);
-    }
-  }, [updateInfo]);
+    openExternalUrlSafe(updateInfo?.browserUrl);
+  }, [updateInfo, openExternalUrlSafe]);
 
   const progressStyle = useAnimatedStyle(() => {
     return {

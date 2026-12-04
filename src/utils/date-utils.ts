@@ -122,3 +122,46 @@ export function getTimelineBucket(
   const fullDate = d.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
   return { key, label, fullDate };
 }
+
+/**
+ * Returns the local midnight epoch (ms) for calendar date comparisons, ignoring time-of-day.
+ */
+export function startOfLocalDay(d: Date): number {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/**
+ * Checks whether a calendar date falls strictly outside inclusive [minDate, maxDate] local-day bounds.
+ */
+export function isDateOutsideBounds(
+  d: Date,
+  minDate?: Date,
+  maxDate?: Date
+): boolean {
+  const dayTs = startOfLocalDay(d);
+  if (minDate && !isNaN(minDate.getTime()) && dayTs < startOfLocalDay(minDate)) {
+    return true;
+  }
+  if (maxDate && !isNaN(maxDate.getTime()) && dayTs > startOfLocalDay(maxDate)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Clamps a Date to inclusive local-day [minDate, maxDate] bounds.
+ */
+export function clampDateToBounds(
+  d: Date,
+  minDate?: Date,
+  maxDate?: Date
+): Date {
+  let result = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if (minDate && !isNaN(minDate.getTime()) && startOfLocalDay(result) < startOfLocalDay(minDate)) {
+    result = new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate());
+  }
+  if (maxDate && !isNaN(maxDate.getTime()) && startOfLocalDay(result) > startOfLocalDay(maxDate)) {
+    result = new Date(maxDate.getFullYear(), maxDate.getMonth(), maxDate.getDate());
+  }
+  return result;
+}

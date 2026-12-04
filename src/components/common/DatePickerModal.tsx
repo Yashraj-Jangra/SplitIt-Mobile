@@ -17,6 +17,7 @@ import { THEME } from '../../constants/theme';
 import { useAppTheme } from '../../contexts/theme.context';
 import { haptics } from '../../services/haptics.service';
 import { BottomSheetModal } from './BottomSheetModal';
+import { isDateOutsideBounds, clampDateToBounds } from '../../utils/date-utils';
 
 export interface DatePickerModalProps {
   visible: boolean;
@@ -62,12 +63,13 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
   // Reset to incoming selectedDate whenever modal becomes visible
   useEffect(() => {
     if (visible) {
-      const initial = selectedDate instanceof Date && !isNaN(selectedDate.getTime()) ? selectedDate : new Date();
+      const valid = selectedDate instanceof Date && !isNaN(selectedDate.getTime()) ? selectedDate : new Date();
+      const initial = clampDateToBounds(valid, minDate, maxDate);
       setTempDate(initial);
       setViewingYear(initial.getFullYear());
       setViewingMonth(initial.getMonth());
     }
-  }, [visible, selectedDate]);
+  }, [visible, selectedDate, minDate, maxDate]);
 
   // Navigate to previous month
   const handlePrevMonth = useCallback(() => {
@@ -93,14 +95,14 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
     });
   }, []);
 
-  // Jump to today's month & date
+  // Jump to today's month & date (clamped to bounds if restricted)
   const handleJumpToToday = useCallback(() => {
     haptics.tap();
-    const now = new Date();
-    setTempDate(now);
-    setViewingYear(now.getFullYear());
-    setViewingMonth(now.getMonth());
-  }, []);
+    const target = clampDateToBounds(new Date(), minDate, maxDate);
+    setTempDate(target);
+    setViewingYear(target.getFullYear());
+    setViewingMonth(target.getMonth());
+  }, [minDate, maxDate]);
 
   // Preset definitions
   const presets = useMemo(() => {
@@ -128,8 +130,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
   // Select a day from current or adjacent month
   const handleSelectDay = (year: number, month: number, day: number) => {
     const target = new Date(year, month, day);
-    if (minDate && target < minDate) return;
-    if (maxDate && target > maxDate) return;
+    if (isDateOutsideBounds(target, minDate, maxDate)) return;
 
     haptics.tap();
     setTempDate(target);
@@ -177,7 +178,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
         isCurrentMonth: false,
         isToday: isSameDay(cellDate, today),
         isSelected: isSameDay(cellDate, tempDate),
-        disabled: Boolean((minDate && cellDate < minDate) || (maxDate && cellDate > maxDate)),
+        disabled: isDateOutsideBounds(cellDate, minDate, maxDate),
       });
     }
 
@@ -191,7 +192,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
         isCurrentMonth: true,
         isToday: isSameDay(cellDate, today),
         isSelected: isSameDay(cellDate, tempDate),
-        disabled: Boolean((minDate && cellDate < minDate) || (maxDate && cellDate > maxDate)),
+        disabled: isDateOutsideBounds(cellDate, minDate, maxDate),
       });
     }
 
@@ -211,7 +212,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
           isCurrentMonth: false,
           isToday: isSameDay(cellDate, today),
           isSelected: isSameDay(cellDate, tempDate),
-          disabled: Boolean((minDate && cellDate < minDate) || (maxDate && cellDate > maxDate)),
+          disabled: isDateOutsideBounds(cellDate, minDate, maxDate),
         });
       }
     }
@@ -278,10 +279,12 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
               contentContainerStyle={styles.presetsContent}
             >
               {presets.map((preset) => {
-                const active = isSameDay(tempDate, preset.date);
+                const disabled = isDateOutsideBounds(preset.date, minDate, maxDate);
+                const active = !disabled && isSameDay(tempDate, preset.date);
                 return (
                   <TouchableOpacity
                     key={preset.id}
+                    disabled={disabled}
                     style={[
                       styles.presetPill,
                       active && [
@@ -291,16 +294,24 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
                           borderColor: currentAccent.primary,
                         },
                       ],
+                      disabled && { opacity: 0.35 },
                     ]}
                     onPress={() => {
+                      if (disabled) return;
                       haptics.tap();
-                      setTempDate(preset.date);
-                      setViewingYear(preset.date.getFullYear());
-                      setViewingMonth(preset.date.getMonth());
+                      const picked = new Date(
+                        preset.date.getFullYear(),
+                        preset.date.getMonth(),
+                        preset.date.getDate()
+                      );
+                      setTempDate(picked);
+                      setViewingYear(picked.getFullYear());
+                      setViewingMonth(picked.getMonth());
                     }}
                     activeOpacity={0.7}
                     accessibilityRole="button"
                     accessibilityLabel={`Select ${preset.label}`}
+                    accessibilityState={{ selected: active, disabled }}
                   >
                     <Text
                       style={[

@@ -232,7 +232,8 @@ class UpdateService {
    */
   public async downloadAndInstallUpdate(
     apkUrl: string,
-    onProgress: (progress: DownloadProgress) => void
+    onProgress: (progress: DownloadProgress) => void,
+    onLaunchingInstaller?: () => void
   ): Promise<void> {
     if (Platform.OS !== 'android') {
       throw new Error('In-app direct updates are currently supported on Android only.');
@@ -286,9 +287,13 @@ class UpdateService {
       const contentUri = await FileSystem.getContentUriAsync(downloadResult.uri);
 
       // Tier 3 Backup: Schedule background purge after delay (e.g. 60s)
+      // Do NOT delete synchronously right after startActivityAsync, because Android PackageInstaller
+      // reads the FileProvider content:// URI asynchronously after the launcher returns.
       this.cleanupTimeoutId = setTimeout(() => {
         this.purgeUpdateCache();
       }, POST_INSTALL_CLEANUP_DELAY_MS);
+
+      onLaunchingInstaller?.();
 
       // Launch native Android Package Installer
       await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
@@ -297,10 +302,8 @@ class UpdateService {
         flags: 1, // Intent.FLAG_GRANT_READ_URI_PERMISSION
       });
 
-      // User returned from installer dialog (either installed or cancelled):
-      // Purge APK and clear cached update status immediately
+      // Clear cached update check metadata once installer has been invoked
       await this.clearUpdateCheckCache();
-      await this.purgeUpdateCache();
     } catch (err) {
       // Tier 2: Purge immediately on failure or cancellation
       this.currentDownload = null;
