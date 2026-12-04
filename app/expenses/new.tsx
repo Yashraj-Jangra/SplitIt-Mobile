@@ -722,6 +722,16 @@ export default function NewExpenseModal() {
     await loadGroupMembers(groupId);
   };
 
+  const payerMembers = useMemo(
+    () =>
+      participants.map((p) => ({
+        id: p.id,
+        name: p.name,
+        avatarUrl: p.avatarUrl,
+      })),
+    [participants]
+  );
+
   const hasChanges = useMemo(() => {
     if (!isEditMode) return true;
     if (!initialSnapshot) return false;
@@ -1345,11 +1355,7 @@ export default function NewExpenseModal() {
               <PayerSelectModal
                 visible={showPayerModal}
                 onClose={() => setShowPayerModal(false)}
-                members={participants.map((p) => ({
-                  id: p.id,
-                  name: p.name,
-                  avatarUrl: p.avatarUrl,
-                }))}
+                members={payerMembers}
                 currentUserId={currentUserId}
                 totalAmount={numAmount}
                 initialPayerType={payerType}
