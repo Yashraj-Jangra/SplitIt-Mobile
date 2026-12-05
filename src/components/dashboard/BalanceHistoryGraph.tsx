@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle } from 'react';
+import React, { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle, useId } from 'react';
 import {
   View,
   Text,
@@ -62,29 +62,36 @@ function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
   return path;
 }
 
-export const BalanceHistoryGraph = forwardRef<
-  BalanceHistoryGraphHandle,
-  BalanceHistoryGraphProps
->(function BalanceHistoryGraph(
-  {
-    data,
-    domain,
-    gradientOffset,
-    minBalance,
-    maxBalance,
-    height = 75,
-    style,
-    hasNoBalance,
-    onPress,
-    onSelectPoint,
-    onScrubbingChange,
-  },
-  ref
-) {
-  const { formatCurrency } = useCurrency();
-  const [layoutWidth, setLayoutWidth] = useState<number>(340);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const autoDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+export const BalanceHistoryGraph = React.memo(
+  forwardRef<
+    BalanceHistoryGraphHandle,
+    BalanceHistoryGraphProps
+  >(function BalanceHistoryGraph(
+    {
+      data,
+      domain,
+      gradientOffset,
+      minBalance,
+      maxBalance,
+      height = 75,
+      style,
+      hasNoBalance,
+      onPress,
+      onSelectPoint,
+      onScrubbingChange,
+    },
+    ref
+  ) {
+    const { formatCurrency } = useCurrency();
+    const rawId = useId();
+    const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const areaGradId = `balanceAreaGrad_${uid}`;
+    const strokeGradId = `balanceStrokeGrad_${uid}`;
+    const [layoutWidth, setLayoutWidth] = useState<number>(340);
+    const [tooltipWidth, setTooltipWidth] = useState<number>(170);
+    const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+    const autoDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const suppressedDragUntilReleaseRef = useRef<boolean>(false);
 
   const resetAutoDismiss = useCallback(() => {
     if (autoDismissTimerRef.current) {
@@ -218,6 +225,7 @@ export const BalanceHistoryGraph = forwardRef<
   // Exact nearest-point detection on touch/drag
   const updateSelectionFromX = (touchX: number, isGrant = false) => {
     if (!points.length) return;
+    if (!isGrant && suppressedDragUntilReleaseRef.current) return;
 
     let closestIdx = 0;
     let minDistance = Infinity;
@@ -235,6 +243,7 @@ export const BalanceHistoryGraph = forwardRef<
       onSelectPoint?.(data[closestIdx]);
       resetAutoDismiss();
     } else if (isGrant && selectedIndex !== null) {
+      suppressedDragUntilReleaseRef.current = true;
       setSelectedIndex(null);
       onSelectPoint?.(null);
       if (autoDismissTimerRef.current) {
@@ -244,6 +253,7 @@ export const BalanceHistoryGraph = forwardRef<
   };
 
   const handleGrant = (evt: GestureResponderEvent) => {
+    suppressedDragUntilReleaseRef.current = false;
     onScrubbingChange?.(true);
     updateSelectionFromX(evt.nativeEvent.locationX, true);
   };
@@ -253,10 +263,12 @@ export const BalanceHistoryGraph = forwardRef<
   };
 
   const handleRelease = () => {
+    suppressedDragUntilReleaseRef.current = false;
     onScrubbingChange?.(false);
   };
 
   const handleTerminate = () => {
+    suppressedDragUntilReleaseRef.current = false;
     onScrubbingChange?.(false);
   };
 
@@ -277,7 +289,7 @@ export const BalanceHistoryGraph = forwardRef<
       <Svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} pointerEvents="none">
         <Defs>
           {/* Fill Gradient: Fixed green & rose fintech ambient glow */}
-          <LinearGradient id="balanceAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <LinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
             <Stop
               offset="0%"
               stopColor={crossesZero || minBalance >= 0 ? GRAPH_GREEN : GRAPH_ROSE}
@@ -301,7 +313,7 @@ export const BalanceHistoryGraph = forwardRef<
           </LinearGradient>
 
           {/* Stroke Gradient: Fixed green & rose crisp curve */}
-          <LinearGradient id="balanceStrokeGrad" x1="0" y1="0" x2="0" y2="1">
+          <LinearGradient id={strokeGradId} x1="0" y1="0" x2="0" y2="1">
             <Stop
               offset="0%"
               stopColor={crossesZero || minBalance >= 0 ? GRAPH_GREEN : GRAPH_ROSE}
@@ -339,13 +351,13 @@ export const BalanceHistoryGraph = forwardRef<
         )}
 
         {/* Soft Background Area Fill */}
-        <Path d={areaPath} fill="url(#balanceAreaGrad)" />
+        <Path d={areaPath} fill={`url(#${areaGradId})`} />
 
         {/* Crisp Leading Stroke */}
         <Path
           d={lineCurve}
           fill="none"
-          stroke="url(#balanceStrokeGrad)"
+          stroke={`url(#${strokeGradId})`}
           strokeWidth={2}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -414,10 +426,19 @@ export const BalanceHistoryGraph = forwardRef<
       {/* Sleek Minimal Floating Tooltip Capsule */}
       {activePoint && activeData && (
         <View
+          onLayout={(e) => {
+            const tw = e.nativeEvent.layout.width;
+            if (tw > 0 && Math.abs(tw - tooltipWidth) > 1) {
+              setTooltipWidth(tw);
+            }
+          }}
           style={[
             styles.tooltipPill,
             {
-              left: Math.max(8, Math.min(w - 158, activePoint.x - 75)),
+              left: Math.max(
+                8,
+                Math.min(Math.max(8, w - tooltipWidth - 8), activePoint.x - tooltipWidth / 2)
+              ),
               ...(activePoint.y >= 36 ? { top: 4 } : { bottom: 4 }),
             },
           ]}
@@ -456,7 +477,7 @@ export const BalanceHistoryGraph = forwardRef<
       )}
     </View>
   );
-});
+}));
 
 const styles = StyleSheet.create({
   container: {

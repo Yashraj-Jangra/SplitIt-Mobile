@@ -5,51 +5,68 @@ import Animated, {
   useAnimatedStyle,
   withSpring,
   withTiming,
+  cancelAnimation,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WifiOff, Check } from 'lucide-react-native';
 import { useNetwork } from '../../contexts/network.context';
 import { THEME } from '../../constants/theme';
 
+const RECONNECT_BANNER_DURATION_MS = 2500;
+const SLIDE_OFF_Y = -60;
+
 export function OfflineBanner() {
+  const insets = useSafeAreaInsets();
   const { isOnline } = useNetwork();
   const [visible, setVisible] = useState(false);
   const [justReconnected, setJustReconnected] = useState(false);
 
-  const translateY = useSharedValue(-60);
+  const translateY = useSharedValue(SLIDE_OFF_Y);
   const opacity = useSharedValue(0);
   const prevOnlineRef = useRef(isOnline);
+  const reconnectHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearBannerTimers = () => {
+    if (reconnectHoldTimerRef.current) {
+      clearTimeout(reconnectHoldTimerRef.current);
+      reconnectHoldTimerRef.current = null;
+    }
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     const wasOffline = !prevOnlineRef.current;
     prevOnlineRef.current = isOnline;
+    clearBannerTimers();
 
     if (!isOnline) {
-      // Transitioned to Offline
+      cancelAnimation(translateY);
+      cancelAnimation(opacity);
       setVisible(true);
       setJustReconnected(false);
       translateY.value = withSpring(0, THEME.animation.spring.snappy);
       opacity.value = withTiming(1, { duration: THEME.animation.timing.fast });
     } else if (wasOffline) {
-      // Transitioned from Offline back to Online
+      setVisible(true);
       setJustReconnected(true);
-      const timer = setTimeout(() => {
-        translateY.value = withTiming(-60, { duration: THEME.animation.timing.normal });
-        opacity.value = withTiming(0, { duration: THEME.animation.timing.fast }, (finished) => {
-          if (finished) {
-            // Note: UI thread worklet callback
-          }
-        });
-        setTimeout(() => {
+      reconnectHoldTimerRef.current = setTimeout(() => {
+        translateY.value = withTiming(SLIDE_OFF_Y, { duration: THEME.animation.timing.normal });
+        opacity.value = withTiming(0, { duration: THEME.animation.timing.fast });
+        hideTimerRef.current = setTimeout(() => {
           setVisible(false);
           setJustReconnected(false);
         }, THEME.animation.timing.normal);
-      }, 2500);
-
-      return () => clearTimeout(timer);
+      }, RECONNECT_BANNER_DURATION_MS);
     } else {
       setVisible(false);
     }
-  }, [isOnline]);
+
+    return clearBannerTimers;
+  }, [isOnline, opacity, translateY]);
 
   const animatedStyle = useAnimatedStyle(() => {
     return {
@@ -65,6 +82,7 @@ export function OfflineBanner() {
       pointerEvents="none"
       style={[
         styles.container,
+        { top: insets.top + 8 },
         animatedStyle,
       ]}
     >

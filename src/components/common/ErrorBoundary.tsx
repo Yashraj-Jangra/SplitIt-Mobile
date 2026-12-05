@@ -1,4 +1,4 @@
-import React, { Component, ErrorInfo, ReactNode, useState } from 'react';
+import React, { Component, ErrorInfo, ReactNode, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -31,6 +31,13 @@ export function ErrorFallbackView({
 }: ErrorFallbackProps) {
   const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const handleRetry = () => {
     haptics.error();
@@ -56,9 +63,14 @@ export function ErrorFallbackView({
     if (!error) return;
     haptics.tap();
     const details = `${error.name}: ${error.message}\n\nStack:\n${error.stack ?? 'No stack trace available'}`;
-    await Clipboard.setStringAsync(details);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await Clipboard.setStringAsync(details);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard unavailable on device
+    }
   };
 
   return (
@@ -217,7 +229,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: THEME.colors.negativeLight,
+    backgroundColor: THEME.colors.negativeMuted,
     borderWidth: 1,
     borderColor: THEME.colors.hairline,
     justifyContent: 'center',
