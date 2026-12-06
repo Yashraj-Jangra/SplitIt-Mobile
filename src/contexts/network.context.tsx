@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
 import { Alert } from 'react-native';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import { haptics } from '../services/haptics.service';
@@ -65,15 +65,18 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
     [isOnline]
   );
 
+  const contextValue = useMemo<NetworkContextValue>(
+    () => ({
+      isOnline,
+      connectionType,
+      isInternetReachable,
+      requireOnline,
+    }),
+    [isOnline, connectionType, isInternetReachable, requireOnline]
+  );
+
   return (
-    <NetworkContext.Provider
-      value={{
-        isOnline,
-        connectionType,
-        isInternetReachable,
-        requireOnline,
-      }}
-    >
+    <NetworkContext.Provider value={contextValue}>
       {children}
     </NetworkContext.Provider>
   );

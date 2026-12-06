@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -15,8 +15,10 @@ import { marked, Token, Tokens } from 'marked';
 import { Copy, Check, ExternalLink } from 'lucide-react-native';
 import { THEME } from '../../constants/theme';
 import { useAppTheme } from '../../contexts/theme.context';
-import { getActiveCurrencySymbol } from '../../contexts/currency.context';
+import { useCurrency } from '../../contexts/currency.context';
 import { haptics } from '../../services/haptics.service';
+
+const ALLOWED_LINK_SCHEMES = /^(https?:|mailto:)/i;
 
 export interface AiMarkdownViewProps {
   /** The markdown text to render */
@@ -35,12 +37,24 @@ export interface AiMarkdownViewProps {
 function FencedCodeBlock({ text, lang }: { text: string; lang?: string }) {
   const [copied, setCopied] = useState(false);
   const { currentAccent } = useAppTheme();
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const handleCopy = async () => {
-    await Clipboard.setStringAsync(text);
-    haptics.saveSuccess();
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await Clipboard.setStringAsync(text);
+      haptics.saveSuccess();
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard unavailable
+    }
   };
 
   return (
@@ -347,9 +361,10 @@ function renderInlineTokens(
             key={i}
             style={[styles.link, { color: accentColor }]}
             onPress={() => {
-              if (linkToken.href) {
+              const href = linkToken.href?.trim();
+              if (href && ALLOWED_LINK_SCHEMES.test(href)) {
                 haptics.tap();
-                Linking.openURL(linkToken.href).catch(() => {});
+                Linking.openURL(href).catch(() => {});
               }
             }}
           >
@@ -500,20 +515,21 @@ function renderList(
  * Renders complete GitHub Flavored Markdown (bold, italic, code blocks, lists,
  * nested lists, checklists, tables, blockquotes, headings, currency highlights, and streaming caret).
  */
-export function AiMarkdownView({
+export const AiMarkdownView = React.memo(function AiMarkdownView({
   content,
   isStreaming = false,
   isUser = false,
   style,
 }: AiMarkdownViewProps) {
   const { currentAccent } = useAppTheme();
+  const { currencySymbol } = useCurrency();
 
   // Currency pattern with active context symbol support
   const currencyRegex = useMemo(() => {
-    const sym = getActiveCurrencySymbol();
+    const sym = currencySymbol || '₹';
     const escapedSym = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(?:${escapedSym}|[₹$€£¥])[0-9,]+(?:\\.[0-9]{1,2})?`, 'g');
-  }, []);
+  }, [currencySymbol]);
 
   // Parse markdown AST with marked.lexer and bullet / task list normalization
   const tokens = useMemo(() => {
@@ -627,7 +643,7 @@ export function AiMarkdownView({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   rootContainer: {

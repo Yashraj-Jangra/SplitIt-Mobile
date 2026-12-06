@@ -1,44 +1,27 @@
-import React, { useEffect, useRef } from 'react';
-import { View, StyleSheet, Animated } from 'react-native';
+import React from 'react';
+import { View, StyleSheet } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { THEME } from '../../constants/theme';
+import { useSkeletonPulseStyle } from './GroupTabSkeleton';
 
-export function SplitBreakdownSkeleton({ count = 3 }: { count?: number }) {
-  const pulseAnim = useRef(new Animated.Value(0.35)).current;
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 0.8,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0.35,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulseAnim]);
+export const SplitBreakdownSkeleton = React.memo(function SplitBreakdownSkeleton({ count = 3 }: { count?: number }) {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.container}>
       {Array.from({ length: count }).map((_, index) => (
         <View key={index} style={styles.row}>
-          <Animated.View style={[styles.avatar, { opacity: pulseAnim }]} />
+          <Animated.View style={[styles.avatar, pulseStyle]} />
           <View style={styles.textCol}>
-            <Animated.View style={[styles.nameLine, { opacity: pulseAnim }]} />
-            <Animated.View style={[styles.subLine, { opacity: pulseAnim }]} />
+            <Animated.View style={[styles.nameLine, pulseStyle]} />
+            <Animated.View style={[styles.subLine, pulseStyle]} />
           </View>
-          <Animated.View style={[styles.amountPill, { opacity: pulseAnim }]} />
+          <Animated.View style={[styles.amountPill, pulseStyle]} />
         </View>
       ))}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

@@ -1,40 +1,23 @@
-import React, { useEffect, useRef } from 'react';
-import { View, StyleSheet, Animated } from 'react-native';
+import React from 'react';
+import { View, StyleSheet } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { THEME } from '../../constants/theme';
+import { useSkeletonPulseStyle } from './GroupTabSkeleton';
 
-export function BalanceSkeleton() {
-  const pulseAnim = useRef(new Animated.Value(0.35)).current;
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 0.8,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0.35,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulseAnim]);
+export const BalanceSkeleton = React.memo(function BalanceSkeleton() {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.card}>
-      <Animated.View style={[styles.labelLine, { opacity: pulseAnim }]} />
-      <Animated.View style={[styles.heroAmount, { opacity: pulseAnim }]} />
+      <Animated.View style={[styles.labelLine, pulseStyle]} />
+      <Animated.View style={[styles.heroAmount, pulseStyle]} />
       <View style={styles.pillRow}>
-        <Animated.View style={[styles.pill, { opacity: pulseAnim }]} />
-        <Animated.View style={[styles.pill, { opacity: pulseAnim }]} />
+        <Animated.View style={[styles.pill, pulseStyle]} />
+        <Animated.View style={[styles.pill, pulseStyle]} />
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

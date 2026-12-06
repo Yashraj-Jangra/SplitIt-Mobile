@@ -145,7 +145,7 @@ export interface CategoryIconProps {
   strokeWidth?: number;
 }
 
-export const CategoryIcon: React.FC<CategoryIconProps> = ({
+export const CategoryIcon: React.FC<CategoryIconProps> = React.memo(({
   subCategory,
   masterCategory,
   size = 18,
@@ -154,4 +154,4 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
 }) => {
   const IconComponent = getCategoryIconComponent(subCategory, masterCategory);
   return <IconComponent size={size} color={color} strokeWidth={strokeWidth} />;
-};
+});
