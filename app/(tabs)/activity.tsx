@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   TextInput,
   ScrollView,
-  FlatList,
   Platform,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';

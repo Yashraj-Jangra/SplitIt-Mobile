@@ -5,6 +5,15 @@ import * as Linking from 'expo-linking';
 import * as ImageManipulator from 'expo-image-manipulator';
 import Constants from 'expo-constants';
 
+import {
+  API_BASE_URL,
+  PRODUCTION_API_URL,
+  getAuthenticatedHeaders,
+  notifyUnauthorizedIfNeeded,
+} from './api-headers';
+
+export { API_BASE_URL, PRODUCTION_API_URL };
+
 type GoogleSigninModuleType = typeof import('@react-native-google-signin/google-signin');
 
 let _googleSigninModule: GoogleSigninModuleType | null = null;
@@ -63,7 +72,6 @@ function getNativeGoogleSignin(): GoogleSigninModuleType | null {
   }
 }
 
-export const PRODUCTION_API_URL = 'https://split.cvweb.qzz.io';
 export const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '178311275102-ph0shfc0dhs7cfnefre0q4bue6h0knvp.apps.googleusercontent.com';
@@ -87,48 +95,6 @@ function ensureGoogleConfigured(): boolean {
     return false;
   }
 }
-
-function resolveApiBaseUrl(): string {
-  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
-  // Ensure we never inadvertently use localhost, 127.0.0.1, or emulator test URLs
-  if (
-    envUrl &&
-    !envUrl.includes('localhost') &&
-    !envUrl.includes('127.0.0.1') &&
-    !envUrl.includes('10.0.2.2')
-  ) {
-    return envUrl;
-  }
-  const extraUrl = (Constants.expoConfig?.extra as Record<string, any> | undefined)?.apiUrl;
-  if (
-    extraUrl &&
-    typeof extraUrl === 'string' &&
-    !extraUrl.includes('localhost') &&
-    !extraUrl.includes('127.0.0.1') &&
-    !extraUrl.includes('10.0.2.2')
-  ) {
-    return extraUrl;
-  }
-  return PRODUCTION_API_URL;
-}
-
-function getAuthHeaders(extra?: Record<string, string>, token?: string | null): Record<string, string> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'Accept': 'application/json',
-    'Origin': API_BASE_URL,
-    'Referer': `${API_BASE_URL}/`,
-    ...extra,
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-    headers['Cookie'] = `__Secure-better-auth.session_token=${token}; better-auth.session_token=${token}`;
-  }
-  return headers;
-}
-
-// Canonical API base URL for SplitIt (points to production backend)
-export const API_BASE_URL = resolveApiBaseUrl();
 
 const TOKEN_KEY = 'splitit_session_token';
 const USER_KEY = 'splitit_user_data';
@@ -202,8 +168,13 @@ export const authService = {
       if (!token) return null;
 
       const res = await fetch(`${API_BASE_URL}/api/user/profile`, {
-        headers: getAuthHeaders({}, token),
+        headers: getAuthenticatedHeaders(token),
       });
+
+      if (res.status === 401) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        return null;
+      }
 
       if (res.ok) {
         const profile = await res.json();
@@ -274,18 +245,19 @@ export const authService = {
       // 1. Notify Better-Auth backend of sign-out with short timeout
       const token = await this.getToken().catch(() => null);
       if (token) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 2500);
         try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 2500);
           await fetch(`${API_BASE_URL}/api/auth/sign-out`, {
             method: 'POST',
-            headers: getAuthHeaders({}, token),
+            headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
             body: JSON.stringify({}),
             signal: controller.signal,
           });
-          clearTimeout(timeoutId);
         } catch {
           // Network or abort fallback
+        } finally {
+          clearTimeout(timeoutId);
         }
       }
     } catch {
@@ -316,16 +288,22 @@ export const authService = {
     try {
       const res = await fetch(`${API_BASE_URL}/api/auth/sign-in/email`, {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers: getAuthenticatedHeaders(null, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) {
         return { success: false, error: data.message || data.error || 'Invalid email or password' };
       }
 
-      const token = data.token || data.session?.token || (res.headers.get('set-cookie')?.match(/better-auth\.session_token=([^;]+)/)?.[1]) || 'session_active';
+      const token =
+        data.token ||
+        data.session?.token ||
+        res.headers.get('set-cookie')?.match(/better-auth\.session_token=([^;]+)/)?.[1];
+      if (!token) {
+        return { success: false, error: 'Authentication server did not return a valid session token.' };
+      }
       const user: AuthUser = {
         id: data.user?.id || data.session?.userId || '',
         name: data.user?.name || data.user?.firstName || 'User',
@@ -340,7 +318,7 @@ export const authService = {
       // Hydrate authoritative profile with database upiId in background
       this.fetchUserProfile(token).then((profile) => {
         if (profile) _cachedUser = profile;
-      });
+      }).catch(() => {});
 
       return { success: true, token, user };
     } catch (err: any) {
@@ -355,7 +333,7 @@ export const authService = {
     try {
       const res = await fetch(`${API_BASE_URL}/api/auth/sign-up/email`, {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers: getAuthenticatedHeaders(null, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           name: name.trim(),
           email: email.trim().toLowerCase(),
@@ -363,12 +341,18 @@ export const authService = {
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) {
         return { success: false, error: data.message || data.error || 'Failed to create account' };
       }
 
-      const token = data.token || data.session?.token || 'session_active';
+      const token =
+        data.token ||
+        data.session?.token ||
+        res.headers.get('set-cookie')?.match(/better-auth\.session_token=([^;]+)/)?.[1];
+      if (!token) {
+        return { success: false, error: 'Account created, but no session token was returned. Please sign in.' };
+      }
       const user: AuthUser = {
         id: data.user?.id || '',
         name: data.user?.name || name,
@@ -421,7 +405,7 @@ export const authService = {
             // Exchange native verified ID token directly with Better-Auth backend
             const res = await fetch(`${API_BASE_URL}/api/auth/sign-in/social`, {
               method: 'POST',
-              headers: getAuthHeaders(),
+              headers: getAuthenticatedHeaders(null, { 'Content-Type': 'application/json' }),
               body: JSON.stringify({
                 provider: 'google',
                 idToken: {
@@ -442,8 +426,13 @@ export const authService = {
             const token =
               data.token ||
               data.session?.token ||
-              res.headers.get('set-cookie')?.match(/better-auth\.session_token=([^;]+)/)?.[1] ||
-              'session_active';
+              res.headers.get('set-cookie')?.match(/better-auth\.session_token=([^;]+)/)?.[1];
+            if (!token) {
+              return {
+                success: false,
+                error: 'Google sign-in did not return a valid session token.',
+              };
+            }
             const emailVal = data.user?.email || signInResult.data.user.email || '';
             const user: AuthUser = {
               id: data.user?.id || '',
@@ -459,7 +448,7 @@ export const authService = {
             // Hydrate authoritative profile with database upiId in background
             this.fetchUserProfile(token).then((profile) => {
               if (profile) _cachedUser = profile;
-            });
+            }).catch(() => {});
 
             return { success: true, token, user };
           } else if (signInResult.type === 'success' && !signInResult.data.idToken) {
@@ -499,7 +488,7 @@ export const authService = {
       try {
         const postRes = await fetch(`${API_BASE_URL}/api/auth/sign-in/social`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthenticatedHeaders(null, { 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             provider: 'google',
             callbackURL: callbackUrl,
@@ -521,37 +510,38 @@ export const authService = {
         const parsed = Linking.parse(result.url);
         const token = (parsed.queryParams?.token as string) || (parsed.queryParams?.session_token as string);
 
-        if (token) {
-          const profileRes = await fetch(`${API_BASE_URL}/api/user/profile`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-
-          if (profileRes.ok) {
-            const profileData = await profileRes.json();
-            const emailVal = profileData.email || '';
-            const user: AuthUser = {
-              id: profileData.id || profileData.user?.id || '',
-              name: `${profileData.firstName || ''} ${profileData.lastName || ''}`.trim() || profileData.name || 'SplitIt User',
-              email: emailVal,
-              avatarUrl: profileData.avatarUrl,
-              upiId: profileData.upiId || undefined,
-              role: profileData.role || profileData.user?.role || 'user',
-            };
-            await this.saveSession(token, user);
-            return { success: true, token, user };
-          }
+        if (!token) {
+          return { success: false, error: 'Google sign-in did not return a session token.' };
         }
 
-        const fallbackEmail = (parsed.queryParams?.email as string) || '';
-        const fallbackUser: AuthUser = {
-          id: 'google_user',
-          name: 'SplitIt User',
-          email: fallbackEmail,
-          upiId: undefined,
+        const profileRes = await fetch(`${API_BASE_URL}/api/user/profile`, {
+          headers: getAuthenticatedHeaders(token),
+        });
+
+        if (profileRes.status === 401) {
+          notifyUnauthorizedIfNeeded(profileRes.status, token);
+        }
+
+        if (!profileRes.ok) {
+          return { success: false, error: 'Could not verify your Google session with the server.' };
+        }
+
+        const profileData = await profileRes.json();
+        const emailVal = profileData.email || (parsed.queryParams?.email as string) || '';
+        const userId = profileData.id || profileData.uid || profileData.user?.id || '';
+        if (!userId) {
+          return { success: false, error: 'Incomplete profile returned after Google sign-in.' };
+        }
+        const user: AuthUser = {
+          id: userId,
+          name: `${profileData.firstName || ''} ${profileData.lastName || ''}`.trim() || profileData.name || 'SplitIt User',
+          email: emailVal,
+          avatarUrl: profileData.avatarUrl || profileData.image,
+          upiId: profileData.upiId || undefined,
+          role: profileData.role || profileData.user?.role || 'user',
         };
-        const fallbackToken = token || 'google_session_active';
-        await this.saveSession(fallbackToken, fallbackUser);
-        return { success: true, token: fallbackToken, user: fallbackUser };
+        await this.saveSession(token, user);
+        return { success: true, token, user };
       }
 
       return { success: false, error: 'Google sign-in was canceled' };
@@ -565,50 +555,54 @@ export const authService = {
    */
   async updateUserProfile(updates: Partial<AuthUser>): Promise<AuthUser | null> {
     try {
-      const currentUser = await this.getCachedUser();
       const token = await this.getToken();
+      if (!token) return null;
+
+      const currentUser = await this.getCachedUser();
+      if (!currentUser) return null;
 
       const mergedUser: AuthUser = {
-        ...(currentUser || { id: 'user_active', name: 'User', email: '' }),
+        ...currentUser,
         ...updates,
       };
 
       if (updates.firstName !== undefined || updates.lastName !== undefined) {
-        const fname = updates.firstName ?? currentUser?.firstName ?? '';
-        const lname = updates.lastName ?? currentUser?.lastName ?? '';
+        const fname = updates.firstName ?? currentUser.firstName ?? '';
+        const lname = updates.lastName ?? currentUser.lastName ?? '';
         mergedUser.name = `${fname} ${lname}`.trim() || mergedUser.name;
       }
 
-      try {
-        const res = await fetch(`${API_BASE_URL}/api/user/profile`, {
-          method: 'PATCH',
-          headers: getAuthHeaders({}, token),
-          body: JSON.stringify({
-            firstName: updates.firstName,
-            lastName: updates.lastName,
-            username: updates.username,
-            mobileNumber: updates.mobileNumber,
-            countryCode: updates.countryCode,
-            upiId: updates.upiId,
-            avatarUrl: updates.avatarUrl,
-          }),
-        });
+      const res = await fetch(`${API_BASE_URL}/api/user/profile`, {
+        method: 'PATCH',
+        headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          firstName: updates.firstName,
+          lastName: updates.lastName,
+          username: updates.username,
+          mobileNumber: updates.mobileNumber,
+          countryCode: updates.countryCode,
+          upiId: updates.upiId,
+          avatarUrl: updates.avatarUrl,
+        }),
+      });
 
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.profile) {
-            mergedUser.firstName = data.profile.firstName ?? mergedUser.firstName;
-            mergedUser.lastName = data.profile.lastName ?? mergedUser.lastName;
-            mergedUser.username = data.profile.username ?? mergedUser.username;
-            mergedUser.upiId = data.profile.upiId ?? mergedUser.upiId;
-            mergedUser.avatarUrl = data.profile.avatarUrl ?? mergedUser.avatarUrl;
-            mergedUser.mobileNumber = data.profile.mobileNumber ?? mergedUser.mobileNumber;
-            mergedUser.countryCode = data.profile.countryCode ?? mergedUser.countryCode;
-            mergedUser.name = data.profile.name ?? mergedUser.name;
-          }
+      if (!res.ok) {
+        if (res.status === 401) {
+          notifyUnauthorizedIfNeeded(res.status, token);
         }
-      } catch {
-        // Safe fallback for local/offline usage
+        return null;
+      }
+
+      const data = await res.json().catch(() => null);
+      if (data?.profile) {
+        mergedUser.firstName = data.profile.firstName ?? mergedUser.firstName;
+        mergedUser.lastName = data.profile.lastName ?? mergedUser.lastName;
+        mergedUser.username = data.profile.username ?? mergedUser.username;
+        mergedUser.upiId = data.profile.upiId ?? mergedUser.upiId;
+        mergedUser.avatarUrl = data.profile.avatarUrl ?? mergedUser.avatarUrl;
+        mergedUser.mobileNumber = data.profile.mobileNumber ?? mergedUser.mobileNumber;
+        mergedUser.countryCode = data.profile.countryCode ?? mergedUser.countryCode;
+        mergedUser.name = data.profile.name ?? mergedUser.name;
       }
 
       _cachedUser = mergedUser;
@@ -625,14 +619,18 @@ export const authService = {
   async changePassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; error?: string }> {
     try {
       const token = await this.getToken();
+      if (!token) {
+        return { success: false, error: 'Sign in required to change password.' };
+      }
       const res = await fetch(`${API_BASE_URL}/api/auth/change-password`, {
         method: 'POST',
-        headers: getAuthHeaders({
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(token ? { Cookie: `better-auth.session_token=${token}` } : {}),
-        }),
+        headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ currentPassword, newPassword }),
       });
+
+      if (res.status === 401) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+      }
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) {
@@ -651,7 +649,7 @@ export const authService = {
     try {
       const res = await fetch(`${API_BASE_URL}/api/send-password-reset`, {
         method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: getAuthenticatedHeaders(null, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ email: email.trim().toLowerCase() }),
       });
 
@@ -672,7 +670,7 @@ export const authService = {
     try {
       const res = await fetch(`${API_BASE_URL}/api/auth/reset-password`, {
         method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: getAuthenticatedHeaders(null, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ token, newPassword }),
       });
 
@@ -691,14 +689,14 @@ export const authService = {
    */
   async uploadAvatar(localUri: string): Promise<string | null> {
     try {
+      const token = await this.getToken();
+      if (!token) return null;
+
       const manipulated = await ImageManipulator.manipulateAsync(
         localUri,
         [{ resize: { width: 400, height: 400 } }],
         { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG }
       );
-
-      const token = await this.getToken();
-      if (!token) return null;
 
       const formData = new FormData();
       formData.append('file', {
@@ -707,7 +705,7 @@ export const authService = {
         type: 'image/jpeg',
       } as any);
 
-      const headers = getAuthHeaders({}, token);
+      const headers = getAuthenticatedHeaders(token);
       delete (headers as any)['Content-Type'];
 
       const res = await fetch(`${API_BASE_URL}/api/upload/avatar`, {
@@ -715,6 +713,11 @@ export const authService = {
         headers,
         body: formData,
       });
+
+      if (res.status === 401) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        return null;
+      }
 
       if (res.ok) {
         const data = await res.json();

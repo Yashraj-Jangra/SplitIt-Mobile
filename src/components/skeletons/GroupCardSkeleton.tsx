@@ -1,10 +1,11 @@
 import React from 'react';
-import { View, StyleSheet, Animated } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { THEME } from '../../constants/theme';
-import { useSkeletonPulse } from './GroupTabSkeleton';
+import { useSkeletonPulseStyle } from './GroupTabSkeleton';
 
-export function GroupCardSkeleton({ count = 3 }: { count?: number }) {
-  const pulse = useSkeletonPulse();
+export const GroupCardSkeleton = React.memo(function GroupCardSkeleton({ count = 3 }: { count?: number }) {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.container}>
@@ -12,13 +13,13 @@ export function GroupCardSkeleton({ count = 3 }: { count?: number }) {
         <View key={index} style={styles.card}>
           {/* Top Row: Pill on right */}
           <View style={styles.topRow}>
-            <Animated.View style={[styles.pill, { opacity: pulse }]} />
+            <Animated.View style={[styles.pill, pulseStyle]} />
           </View>
 
           {/* Bottom Area: Title, subtitle, avatars */}
           <View style={styles.bottomArea}>
-            <Animated.View style={[styles.titleLine, { opacity: pulse }]} />
-            <Animated.View style={[styles.descLine, { opacity: pulse }]} />
+            <Animated.View style={[styles.titleLine, pulseStyle]} />
+            <Animated.View style={[styles.descLine, pulseStyle]} />
             <View style={styles.footerRow}>
               <View style={styles.avatarStack}>
                 {[0, 1, 2].map((i) => (
@@ -26,19 +27,20 @@ export function GroupCardSkeleton({ count = 3 }: { count?: number }) {
                     key={i}
                     style={[
                       styles.avatar,
-                      { opacity: pulse, marginLeft: i > 0 ? -8 : 0 },
+                      { marginLeft: i > 0 ? -8 : 0 },
+                      pulseStyle,
                     ]}
                   />
                 ))}
               </View>
-              <Animated.View style={[styles.memberCountPill, { opacity: pulse }]} />
+              <Animated.View style={[styles.memberCountPill, pulseStyle]} />
             </View>
           </View>
         </View>
       ))}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

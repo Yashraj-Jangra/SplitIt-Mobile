@@ -19,6 +19,7 @@ import { useAppTheme } from '../../contexts/theme.context';
 import { haptics } from '../../services/haptics.service';
 import { BottomSheetModal } from './BottomSheetModal';
 import { PressableScale } from './PressableScale';
+import { startOfLocalDay, isDateOutsideBounds, clampDateToBounds } from '../../utils/date-utils';
 
 export interface DateRange {
   from: Date | null;
@@ -72,14 +73,18 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
 
   useEffect(() => {
     if (visible) {
-      setTempFrom(range.from);
-      setTempTo(range.to);
+      const nextFrom =
+        range.from && !isNaN(range.from.getTime()) ? clampDateToBounds(range.from, minDate, maxDate) : null;
+      const nextTo =
+        range.to && !isNaN(range.to.getTime()) ? clampDateToBounds(range.to, minDate, maxDate) : null;
+      setTempFrom(nextFrom);
+      setTempTo(nextTo);
       setActiveTarget('from');
-      const base = range.from || range.to || new Date();
+      const base = clampDateToBounds(nextFrom || nextTo || new Date(), minDate, maxDate);
       setViewingYear(base.getFullYear());
       setViewingMonth(base.getMonth());
     }
-  }, [visible, range]);
+  }, [visible, range, minDate, maxDate]);
 
   const handlePrevMonth = useCallback(() => {
     haptics.tap();
@@ -151,15 +156,14 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
 
   const handleSelectDay = (year: number, month: number, day: number) => {
     const selected = new Date(year, month, day);
-    if (minDate && selected < minDate) return;
-    if (maxDate && selected > maxDate) return;
+    if (isDateOutsideBounds(selected, minDate, maxDate)) return;
 
     haptics.chartScrub();
 
     if (activeTarget === 'from') {
       setTempFrom(selected);
       // If end date exists and is earlier than selected start, reset end date
-      if (tempTo && selected > tempTo) {
+      if (tempTo && startOfLocalDay(selected) > startOfLocalDay(tempTo)) {
         setTempTo(null);
       }
       setActiveTarget('to');
@@ -168,7 +172,7 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
       if (!tempFrom) {
         setTempFrom(selected);
         setActiveTarget('to');
-      } else if (selected < tempFrom) {
+      } else if (startOfLocalDay(selected) < startOfLocalDay(tempFrom)) {
         // Selected date is before start date: shift start date to this day
         setTempFrom(selected);
       } else {
@@ -231,7 +235,7 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
         isFrom: isSameDay(cellDate, tempFrom),
         isTo: isSameDay(cellDate, tempTo),
         isInRange: isBetween(cellDate, tempFrom, tempTo),
-        disabled: Boolean((minDate && cellDate < minDate) || (maxDate && cellDate > maxDate)),
+        disabled: isDateOutsideBounds(cellDate, minDate, maxDate),
       });
     }
 
@@ -247,14 +251,14 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
         isFrom: isSameDay(cellDate, tempFrom),
         isTo: isSameDay(cellDate, tempTo),
         isInRange: isBetween(cellDate, tempFrom, tempTo),
-        disabled: Boolean((minDate && cellDate < minDate) || (maxDate && cellDate > maxDate)),
+        disabled: isDateOutsideBounds(cellDate, minDate, maxDate),
       });
     }
 
-    // Leading days from next month
-    const remainder = cells.length % 7;
-    if (remainder > 0) {
-      const daysToAdd = 7 - remainder;
+    // Leading days from next month to ALWAYS complete exactly 42 cells (6 rows * 7 days)
+    const totalCellsNeeded = 42;
+    if (cells.length < totalCellsNeeded) {
+      const daysToAdd = totalCellsNeeded - cells.length;
       for (let nextDay = 1; nextDay <= daysToAdd; nextDay++) {
         const nMonth = viewingMonth === 11 ? 0 : viewingMonth + 1;
         const nYear = viewingMonth === 11 ? viewingYear + 1 : viewingYear;
@@ -269,7 +273,7 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
           isFrom: isSameDay(cellDate, tempFrom),
           isTo: isSameDay(cellDate, tempTo),
           isInRange: isBetween(cellDate, tempFrom, tempTo),
-          disabled: Boolean((minDate && cellDate < minDate) || (maxDate && cellDate > maxDate)),
+          disabled: isDateOutsideBounds(cellDate, minDate, maxDate),
         });
       }
     }
@@ -312,7 +316,7 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
       onClose={onClose}
       title={title}
       subtitle={modalSubtitle}
-      maxHeight="92%"
+      maxHeight="94%"
     >
       <View style={styles.modalWrapper}>
         {/* Scrollable Body: Fits all viewports without button truncation */}
@@ -330,13 +334,25 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
               contentContainerStyle={styles.presetsContent}
             >
               {presets.map((p) => {
+                const completelyOutOfBounds = Boolean(
+                  p.from &&
+                    p.to &&
+                    ((minDate && startOfLocalDay(p.to) < startOfLocalDay(minDate)) ||
+                      (maxDate && startOfLocalDay(p.from) > startOfLocalDay(maxDate)))
+                );
+                const resolvedFrom =
+                  !completelyOutOfBounds && p.from ? clampDateToBounds(p.from, minDate, maxDate) : p.from;
+                const resolvedTo =
+                  !completelyOutOfBounds && p.to ? clampDateToBounds(p.to, minDate, maxDate) : p.to;
                 const active =
-                  (!tempFrom && !tempTo && !p.from && !p.to) ||
-                  (isSameDay(tempFrom, p.from) && isSameDay(tempTo, p.to));
+                  !completelyOutOfBounds &&
+                  ((!tempFrom && !tempTo && !resolvedFrom && !resolvedTo) ||
+                    (isSameDay(tempFrom, resolvedFrom) && isSameDay(tempTo, resolvedTo)));
 
                 return (
                   <PressableScale
                     key={p.id}
+                    disabled={completelyOutOfBounds}
                     style={[
                       styles.presetPill,
                       active && [
@@ -346,26 +362,28 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
                           borderColor: currentAccent.primary,
                         },
                       ],
+                      completelyOutOfBounds && { opacity: 0.35 },
                     ]}
                     onPress={() => {
+                      if (completelyOutOfBounds) return;
                       haptics.toggleSwitch();
-                      setTempFrom(p.from);
-                      setTempTo(p.to);
-                      if (p.from) {
-                        setViewingYear(p.from.getFullYear());
-                        setViewingMonth(p.from.getMonth());
+                      setTempFrom(resolvedFrom);
+                      setTempTo(resolvedTo);
+                      if (resolvedFrom) {
+                        setViewingYear(resolvedFrom.getFullYear());
+                        setViewingMonth(resolvedFrom.getMonth());
                         setActiveTarget('to');
                       } else {
-                        const now = new Date();
-                        setViewingYear(now.getFullYear());
-                        setViewingMonth(now.getMonth());
+                        const base = clampDateToBounds(new Date(), minDate, maxDate);
+                        setViewingYear(base.getFullYear());
+                        setViewingMonth(base.getMonth());
                         setActiveTarget('from');
                       }
                     }}
                     activeScale={0.95}
                     accessibilityRole="button"
                     accessibilityLabel={`Preset: ${p.label}`}
-                    accessibilityState={{ selected: active }}
+                    accessibilityState={{ selected: active, disabled: completelyOutOfBounds }}
                   >
                     <Text
                       style={[
@@ -722,15 +740,13 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
 
 const styles = StyleSheet.create({
   modalWrapper: {
-    maxHeight: '100%',
-    flexShrink: 1,
-    flexDirection: 'column',
+    gap: 12,
   },
   scrollArea: {
-    flexShrink: 1,
+    maxHeight: 440,
   },
   scrollContent: {
-    paddingBottom: 8,
+    paddingBottom: 4,
   },
   presetsWrapper: {
     marginBottom: 10,
@@ -853,6 +869,7 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.hairline,
     paddingVertical: 10,
     paddingHorizontal: 6,
+    height: 312,
   },
   navHeader: {
     flexDirection: 'row',
@@ -990,26 +1007,25 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 10,
-    marginTop: 8,
+    gap: 12,
+    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: THEME.colors.hairline,
-    gap: 10,
   },
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
+    height: 44,
+    paddingHorizontal: 16,
     borderRadius: THEME.radius.lg,
     backgroundColor: THEME.colors.surfaceElevated,
     borderWidth: 1,
     borderColor: THEME.colors.hairline,
   },
   clearBtnText: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '700',
     color: THEME.colors.textSecondary,
   },
@@ -1019,7 +1035,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 11,
+    height: 44,
     borderRadius: THEME.radius.lg,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,

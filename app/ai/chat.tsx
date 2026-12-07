@@ -39,7 +39,8 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { haptics } from '../../src/services/haptics.service';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { THEME } from '../../src/constants/theme';
 import { aiService, BudgetActionProposal } from '../../src/services/ai.service';
 import { QuantumLogo } from '../../src/components/brand/QuantumLogo';
@@ -107,21 +108,6 @@ export default function AiChatModal() {
     };
   }, [groupId]);
 
-  // Persist session changes to AsyncStorage
-  useEffect(() => {
-    if (!isSessionLoaded) return;
-    const key = getStorageKey(groupId);
-    if (messages.length > 0) {
-      AsyncStorage.setItem(key, JSON.stringify(messages)).catch(() => {});
-    }
-  }, [messages, isSessionLoaded, groupId]);
-
-  const userChatCount = useMemo(
-    () => messages.filter((m) => m.sender === 'user').length,
-    [messages]
-  );
-  const isSessionLimitReached = userChatCount >= MAX_USER_CHATS;
-
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamStage, setStreamStage] = useState<string | null>(null);
   const [arePillsDismissed, setArePillsDismissed] = useState(false);
@@ -130,6 +116,43 @@ export default function AiChatModal() {
 
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  messagesRef.current = messages;
+  const isSessionLoadedRef = useRef(isSessionLoaded);
+  isSessionLoadedRef.current = isSessionLoaded;
+
+  // Persist session changes to AsyncStorage once settled (avoid writing every streamed token)
+  useEffect(() => {
+    if (!isSessionLoaded || isStreaming) return;
+    const key = getStorageKey(groupId);
+    if (messages.length > 0) {
+      AsyncStorage.setItem(key, JSON.stringify(messages)).catch(() => {});
+    }
+  }, [messages, isSessionLoaded, isStreaming, groupId]);
+
+  // Abort active stream and flush chat history on unmount
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      if (isSessionLoadedRef.current && messagesRef.current.length > 0) {
+        AsyncStorage.setItem(getStorageKey(groupId), JSON.stringify(messagesRef.current)).catch(() => {});
+      }
+    };
+  }, [groupId]);
+
+  const userChatCount = useMemo(
+    () => messages.filter((m) => m.sender === 'user').length,
+    [messages]
+  );
+  const isSessionLimitReached = userChatCount >= MAX_USER_CHATS;
+
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const animatedScrollContainerStyle = useAnimatedStyle(() => ({
+    marginBottom: -keyboardHeight.value,
+  }));
 
   const scrollToEndThrottled = useCallback(() => {
     scrollViewRef.current?.scrollToEnd({ animated: true });
@@ -281,8 +304,24 @@ export default function AiChatModal() {
         controller.signal,
         historyPayload
       );
-    } catch {
-      // Aborted or finished
+      if (controller.signal.aborted) {
+        setMessages((prev) =>
+          prev.filter((m) => !(m.id === assistantMsgId && !m.text.trim()))
+        );
+      }
+    } catch (err) {
+      haptics.error();
+      const errMessage =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to reach SplitIt AI right now. Check your connection and try again.';
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId && !m.text.trim()
+            ? { ...m, text: `⚠️ ${errMessage}` }
+            : m
+        )
+      );
     } finally {
       setIsStreaming(false);
       setStreamStage(null);
@@ -291,8 +330,16 @@ export default function AiChatModal() {
   };
 
   const handleApplyProposal = async (proposalId: string) => {
+    const applied = await aiService.applyBudgetProposal(proposalId);
+    if (!applied) {
+      haptics.error();
+      Alert.alert(
+        'Action Failed',
+        'Could not apply this budget proposal. Please check your connection and try again.'
+      );
+      return;
+    }
     haptics.saveSuccess();
-    await aiService.applyBudgetProposal(proposalId);
 
     setMessages((prev) =>
       prev.map((m) =>
@@ -373,11 +420,7 @@ export default function AiChatModal() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.keyboardContainer}
-        behavior="padding"
-        keyboardVerticalOffset={0}
-      >
+      <View style={styles.keyboardContainer}>
         {/* ── Flagship Header (Dragger removed, clean elevated branding) ─── */}
         <View style={styles.header}>
           <TouchableOpacity
@@ -435,15 +478,16 @@ export default function AiChatModal() {
         </View>
 
         {/* ── Messages Feed ─────────────────────────────────────────────── */}
-        <ScrollView
-          ref={scrollViewRef}
-          style={styles.messagesScroll}
-          contentContainerStyle={styles.messagesContent}
-          showsVerticalScrollIndicator={false}
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          keyboardShouldPersistTaps="handled"
-          onContentSizeChange={scrollToEndThrottled}
-        >
+        <Animated.View style={[styles.messagesContainer, animatedScrollContainerStyle]}>
+          <ScrollView
+            ref={scrollViewRef}
+            style={styles.messagesScroll}
+            contentContainerStyle={styles.messagesContent}
+            showsVerticalScrollIndicator={false}
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={scrollToEndThrottled}
+          >
           {/* Welcome State: Full Flagship Hero Starter Cards Grid */}
           {messages.length <= 1 && (
             <View style={styles.welcomeHeroContainer}>
@@ -645,10 +689,11 @@ export default function AiChatModal() {
               </View>
             )}
           </ScrollView>
+        </Animated.View>
 
           {/* ── Input Bar Capsule / Session Limit Card ────────────────────── */}
           <KeyboardStickyBottomBar
-            insideKeyboardAvoidingView
+            insideKeyboardAvoidingView={false}
             bordered
             idlePaddingBottom={8}
             keyboardPaddingBottom={8}
@@ -805,7 +850,7 @@ export default function AiChatModal() {
           </View>
         </TouchableOpacity>
       </Modal>
-      </KeyboardAvoidingView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -957,6 +1002,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.background,
   },
   innerContentWrapper: {
+    flex: 1,
+  },
+  messagesContainer: {
     flex: 1,
   },
   messagesScroll: {

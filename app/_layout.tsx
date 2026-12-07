@@ -122,11 +122,9 @@ function NavigationGate() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: THEME.colors.background },
-            animation: Platform.OS === 'ios' ? 'default' : 'slide_from_right',
+            animation: 'default',
             gestureEnabled: true,
-            gestureDirection: 'horizontal',
             fullScreenGestureEnabled: Platform.OS === 'ios',
-            animationMatchesGesture: true,
             freezeOnBlur: false,
           }}
         >
@@ -178,8 +176,9 @@ function NavigationGate() {
           <Stack.Screen
             name="ai/scanner"
             options={{
-              presentation: 'modal',
-              animation: 'slide_from_bottom',
+              presentation: 'transparentModal',
+              animation: 'none',
+              contentStyle: { backgroundColor: 'transparent' },
             }}
           />
           <Stack.Screen name="notifications/index" />

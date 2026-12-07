@@ -12,27 +12,29 @@ import {
   Platform,
 } from 'react-native';
 import { QuantumSpinner } from '../../src/components/brand/QuantumLogo';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
 import { useSafeBack } from '../../src/hooks/useSafeBack';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import {
   ArrowLeft,
-  Trash2,
   ArrowRight,
+  Trash2,
   Send,
   Plus,
   MessageSquare,
   RotateCcw,
   Pencil,
   CheckCircle2,
-  Wallet,
-  ShieldCheck,
+  UserPlus,
+  UserMinus,
 } from 'lucide-react-native';
+import { deduplicateExpenseLogs } from '../../src/services/expense.service';
+import { ElongatedArrowRight } from '../../src/components/common/ElongatedArrowRight';
 import { THEME } from '../../src/constants/theme';
 import { settlementService, SettlementDetailModel } from '../../src/services/settlement.service';
-import { EditSettlementModal } from '../../src/components/settlements/EditSettlementModal';
 import { authService } from '../../src/services/auth.service';
 import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 import { haptics } from '../../src/services/haptics.service';
@@ -45,6 +47,10 @@ import { useAppTheme } from '../../src/contexts/theme.context';
 export default function SettlementDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const animatedScrollContainerStyle = useAnimatedStyle(() => ({
+    marginBottom: -keyboardHeight.value,
+  }));
   const { requireOnline } = useNetwork();
   const { user } = useAuth();
   const { currencySymbol } = useCurrency();
@@ -65,7 +71,6 @@ export default function SettlementDetailScreen() {
   const settlementId = Array.isArray(params.id) ? params.id[0] : params.id;
   const rawGroupId = Array.isArray(params.groupId) ? params.groupId[0] : (params.groupId || '');
   const [groupId, setGroupId] = useState(rawGroupId);
-  const [showEditModal, setShowEditModal] = useState(false);
 
   const [settlement, setSettlement] = useState<SettlementDetailModel | null>(() => {
     const inMem = settlementService.getInMemorySettlementDetails(settlementId);
@@ -124,7 +129,7 @@ export default function SettlementDetailScreen() {
     }
   }, [user?.id]);
 
-  const currentUserId = user?.id || cachedUserId || 'u1';
+  const currentUserId = user?.id || cachedUserId || '';
 
   const fetchSettlement = useCallback(async () => {
     try {
@@ -183,6 +188,18 @@ export default function SettlementDetailScreen() {
     });
     return unsub;
   }, [settlementId, groupId, fetchSettlement]);
+
+  const handleOpenEdit = () => {
+    if (!requireOnline('edit this settlement')) return;
+    haptics.tap();
+    router.push({
+      pathname: '/settle/new',
+      params: {
+        settlementId,
+        groupId: settlement?.groupId || groupId,
+      },
+    });
+  };
 
   const handleDelete = () => {
     if (!requireOnline('delete a settlement')) return;
@@ -250,17 +267,17 @@ export default function SettlementDetailScreen() {
 
   const payerDisplayName = isPayerViewer
     ? (settlement?.payer?.name && settlement.payer.name !== 'You'
-        ? settlement.payer.name
-        : (viewerName !== 'You' ? viewerName : 'You'))
+      ? settlement.payer.name
+      : (viewerName !== 'You' ? viewerName : 'You'))
     : settlement?.payer?.name || params.payerName || 'Member';
 
   const payeeDisplayName = isPayeeViewer
     ? (settlement?.payee?.name && settlement.payee.name !== 'You'
-        ? settlement.payee.name
-        : (viewerName !== 'You' ? viewerName : 'You'))
+      ? settlement.payee.name
+      : (viewerName !== 'You' ? viewerName : 'You'))
     : settlement?.payee?.name || params.payeeName || 'Member';
 
-  const logs = settlement?.logs || [];
+  const logs = useMemo(() => deduplicateExpenseLogs(settlement?.logs || []), [settlement?.logs]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -276,18 +293,13 @@ export default function SettlementDetailScreen() {
           <ArrowLeft size={20} color={THEME.colors.text} />
         </TouchableOpacity>
 
-        <View style={styles.navGroupBadge}>
-          <Text style={styles.navGroupText} numberOfLines={1}>
-            {settlement?.groupName || 'Settlement Details'}
-          </Text>
-        </View>
+        <Text style={styles.headerGroupName} numberOfLines={1}>
+          {settlement?.groupName || 'Settlement Details'}
+        </Text>
 
         <View style={styles.headerRightActions}>
           <TouchableOpacity
-            onPress={() => {
-              haptics.tap();
-              setShowEditModal(true);
-            }}
+            onPress={handleOpenEdit}
             style={styles.frostedIconButton}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
@@ -309,165 +321,125 @@ export default function SettlementDetailScreen() {
       </View>
 
       {/* ── 2. SCROLLABLE CONTENT BODY ── */}
-      <KeyboardAvoidingView
-        style={styles.flexOne}
-        behavior="padding"
-        keyboardVerticalOffset={0}
-      >
-        <ScrollView
-          ref={scrollViewRef}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 + insets.bottom }]}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-        >
-          {/* Ambient Glow Canvas */}
-          <View style={styles.heroSection}>
-            <View style={styles.heroGlowCanvas} pointerEvents="none">
-              <Svg width="100%" height={160}>
-                <Defs>
-                  <RadialGradient id="settlementDetailGlow" cx="50%" cy="30%" r="70%">
-                    <Stop offset="0%" stopColor={THEME.colors.palette.emerald} stopOpacity="0.22" />
-                    <Stop offset="50%" stopColor={THEME.colors.palette.emerald} stopOpacity="0.06" />
-                    <Stop offset="100%" stopColor={THEME.colors.background} stopOpacity="0" />
-                  </RadialGradient>
-                </Defs>
-                <Rect width="100%" height={160} fill="url(#settlementDetailGlow)" />
-              </Svg>
-            </View>
+      <View style={styles.flexOne}>
+        <Animated.View style={[{ flex: 1 }, animatedScrollContainerStyle]}>
+          <ScrollView
+            ref={scrollViewRef}
+            contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 + insets.bottom }]}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+          >
+            {/* Ambient Glow Canvas */}
+            <View style={styles.heroSection}>
+              <View style={styles.heroGlowCanvas} pointerEvents="none">
+                <Svg width="100%" height={160}>
+                  <Defs>
+                    <RadialGradient id="settlementDetailGlow" cx="50%" cy="30%" r="70%">
+                      <Stop offset="0%" stopColor={THEME.colors.palette.emerald} stopOpacity="0.22" />
+                      <Stop offset="50%" stopColor={THEME.colors.palette.emerald} stopOpacity="0.06" />
+                      <Stop offset="100%" stopColor={THEME.colors.background} stopOpacity="0" />
+                    </RadialGradient>
+                  </Defs>
+                  <Rect width="100%" height={160} fill="url(#settlementDetailGlow)" />
+                </Svg>
+              </View>
 
-            {/* ── Transfer Visual: Avatars & Center Arrow (Perfect Center Alignment) ── */}
-            <View style={styles.transferVisualContainer}>
-              <View style={styles.transferAvatarsRow}>
-                {/* Payer Avatar (Left) */}
-                <View style={styles.avatarColumn}>
-                  <View style={styles.avatarCircle}>
-                    {settlement?.payer?.avatarUrl ? (
-                      <Image source={{ uri: settlement.payer.avatarUrl }} style={styles.avatarImg} />
-                    ) : (
-                      <Text style={styles.avatarInitial}>
-                        {(payerDisplayName || 'M').charAt(0).toUpperCase()}
+              {/* ── Transfer Visual: Avatars & Center Arrow (Perfect Center Alignment) ── */}
+              <View style={styles.transferVisualContainer}>
+                <View style={styles.transferAvatarsRow}>
+                  {/* Payer Avatar (Left) */}
+                  <View style={styles.avatarColumn}>
+                    <View style={styles.avatarCircle}>
+                      {settlement?.payer?.avatarUrl ? (
+                        <Image source={{ uri: settlement.payer.avatarUrl }} style={styles.avatarImg} />
+                      ) : (
+                        <Text style={styles.avatarInitial}>
+                          {(payerDisplayName || 'M').charAt(0).toUpperCase()}
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+
+                  {/* Center Transfer Arrow (Divless) */}
+                  <View style={styles.centerArrowWrap}>
+                    <ElongatedArrowRight width={38} height={18} color={currentAccent.primary} strokeWidth={2.4} />
+                  </View>
+
+                  {/* Receiver Avatar (Right) */}
+                  <View style={styles.avatarColumn}>
+                    <View style={styles.avatarCircle}>
+                      {settlement?.payee?.avatarUrl ? (
+                        <Image source={{ uri: settlement.payee.avatarUrl }} style={styles.avatarImg} />
+                      ) : (
+                        <Text style={styles.avatarInitial}>
+                          {(payeeDisplayName || 'M').charAt(0).toUpperCase()}
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+                </View>
+
+                {/* Names and Role Subtext Row (Symmetrically positioned under respective avatars) */}
+                <View style={styles.transferNamesRow}>
+                  <View style={styles.partyNameCol}>
+                    <View style={styles.partyNameWrap}>
+                      <Text style={styles.partyNameText} numberOfLines={1}>
+                        {payerDisplayName}
                       </Text>
-                    )}
+                      {isPayerViewer && (
+                        <View style={styles.youPill}>
+                          <Text style={styles.youPillText}>YOU</Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={styles.partyRoleSubtext}>Payer</Text>
                   </View>
-                </View>
 
-                {/* Big Sleek Center Arrow (Locked to vertical & horizontal center of avatars) */}
-                <View style={styles.bigArrowContainer}>
-                  <ArrowRight size={24} color={THEME.colors.palette.emerald} strokeWidth={2.4} />
-                </View>
+                  {/* Spacer mirroring the center arrow width */}
+                  <View style={styles.arrowSpacer} />
 
-                {/* Receiver Avatar (Right) */}
-                <View style={styles.avatarColumn}>
-                  <View style={styles.avatarCircle}>
-                    {settlement?.payee?.avatarUrl ? (
-                      <Image source={{ uri: settlement.payee.avatarUrl }} style={styles.avatarImg} />
-                    ) : (
-                      <Text style={styles.avatarInitial}>
-                        {(payeeDisplayName || 'M').charAt(0).toUpperCase()}
+                  <View style={styles.partyNameCol}>
+                    <View style={styles.partyNameWrap}>
+                      <Text style={styles.partyNameText} numberOfLines={1}>
+                        {payeeDisplayName}
                       </Text>
-                    )}
+                      {isPayeeViewer && (
+                        <View style={styles.youPill}>
+                          <Text style={styles.youPillText}>YOU</Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={styles.partyRoleSubtext}>Recipient</Text>
                   </View>
                 </View>
               </View>
 
-              {/* Names and Role Subtext Row (Symmetrically positioned under respective avatars) */}
-              <View style={styles.transferNamesRow}>
-                <View style={styles.partyNameCol}>
-                  <View style={styles.partyNameWrap}>
-                    <Text style={styles.partyNameText} numberOfLines={1}>
-                      {payerDisplayName}
-                    </Text>
-                    {isPayerViewer && (
-                      <View style={styles.youPill}>
-                        <Text style={styles.youPillText}>YOU</Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.partyRoleSubtext}>Payer</Text>
+              {/* High-Impact Centered Amount Display */}
+              <View style={styles.heroAmountBlock}>
+                <View style={styles.heroAmountRow}>
+                  <Text style={[styles.heroCurrencySymbol, { color: THEME.colors.palette.emerald }]}>{currencySymbol}</Text>
+                  <Text style={styles.heroAmountWhole}>{amountParts.whole}</Text>
+                  <Text style={styles.heroAmountDecimal}>.{amountParts.decimal}</Text>
                 </View>
 
-                {/* Spacer mirroring the center arrow width */}
-                <View style={styles.arrowSpacer} />
-
-                <View style={styles.partyNameCol}>
-                  <View style={styles.partyNameWrap}>
-                    <Text style={styles.partyNameText} numberOfLines={1}>
-                      {payeeDisplayName}
-                    </Text>
-                    {isPayeeViewer && (
-                      <View style={styles.youPill}>
-                        <Text style={styles.youPillText}>YOU</Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.partyRoleSubtext}>Recipient</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* High-Impact Centered Amount Display */}
-            <View style={styles.heroAmountBlock}>
-              <View style={styles.heroAmountRow}>
-                <Text style={[styles.heroCurrencySymbol, { color: THEME.colors.palette.emerald }]}>{currencySymbol}</Text>
-                <Text style={styles.heroAmountWhole}>{amountParts.whole}</Text>
-                <Text style={styles.heroAmountDecimal}>.{amountParts.decimal}</Text>
-              </View>
-
-              <View style={styles.statusPill}>
-                <CheckCircle2 size={12} color={THEME.colors.palette.emerald} />
-                <Text style={styles.statusPillText}>Payment Settled</Text>
-                <Text style={styles.statusPillDot}>•</Text>
-                <Text style={styles.statusPillDate}>{settlement?.date || params.date || 'Today'}</Text>
-              </View>
-            </View>
-
-            {/* Editorial Quote Notes */}
-            {settlement?.notes ? (
-              <View style={[styles.editorialNotesBlock, { borderLeftColor: THEME.colors.palette.emerald }]}>
-                <Text style={styles.editorialNotesText}>{`"${settlement.notes}"`}</Text>
-              </View>
-            ) : null}
-          </View>
-
-          {/* ── 3. Settlement Details Section (Clean No-Div Hairline Grid) ── */}
-          <View style={styles.detailsSection}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>SETTLEMENT DETAILS</Text>
-            </View>
-
-            <View style={styles.detailsList}>
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Payment Method</Text>
-                <View style={styles.detailValueRow}>
-                  <Wallet size={13} color={THEME.colors.palette.emerald} style={{ marginRight: 5 }} />
-                  <Text style={styles.detailValueText}>
-                    {settlement?.method?.toUpperCase() || (params.method || 'CASH').toUpperCase()}
-                  </Text>
+                <View style={styles.statusPill}>
+                  <CheckCircle2 size={12} color={THEME.colors.palette.emerald} />
+                  <Text style={styles.statusPillText}>Payment Settled</Text>
+                  <Text style={styles.statusPillDot}>•</Text>
+                  <Text style={styles.statusPillDate}>{settlement?.date || params.date || 'Today'}</Text>
                 </View>
               </View>
 
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Date Recorded</Text>
-                <Text style={styles.detailValueText}>{settlement?.date || params.date || 'Today'}</Text>
-              </View>
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Group</Text>
-                <Text style={styles.detailValueText}>{settlement?.groupName || 'Settlement'}</Text>
-              </View>
-
-              <View style={[styles.detailRow, styles.detailRowLast]}>
-                <Text style={styles.detailLabel}>Status</Text>
-                <View style={styles.detailValueRow}>
-                  <ShieldCheck size={13} color={currentAccent.primary} style={{ marginRight: 5 }} />
-                  <Text style={[styles.detailValueText, { color: currentAccent.primary }]}>Recorded & Verified</Text>
+              {/* Editorial Quote Notes */}
+              {settlement?.notes ? (
+                <View style={[styles.editorialNotesBlock, { borderLeftColor: THEME.colors.palette.emerald }]}>
+                  <Text style={styles.editorialNotesText}>{`"${settlement.notes}"`}</Text>
                 </View>
-              </View>
+              ) : null}
             </View>
-          </View>
 
-          {/* ── 4. Activity & Audit Logs Section ── */}
+          {/* ── 3. Activity & Audit Logs Section ── */}
           <View style={styles.historySection}>
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionTitle}>ACTIVITY & AUDIT LOGS</Text>
@@ -479,76 +451,109 @@ export default function SettlementDetailScreen() {
             </View>
 
             <View style={styles.logsList}>
-              {logs.map((log, index) => {
-                const isLast = index === logs.length - 1;
-                const isCreated = log.type === 'expense_created' || log.type === 'settlement_created';
-                const isComment = log.type === 'comment';
-                const isDeleted = log.type === 'settlement_deleted';
-                const isRestored = log.type === 'settlement_restored';
+                {logs.map((log, index) => {
+                  const isLast = index === logs.length - 1;
+                  const isCreated = log.type === 'expense_created' || log.type === 'settlement_created';
+                  const isComment = log.type === 'comment';
+                  const isDeleted = log.type === 'settlement_deleted';
+                  const isRestored = log.type === 'settlement_restored';
 
-                return (
-                  <View key={log.id || index} style={[styles.logRow, !isLast && styles.logRowBorder]}>
-                    <View style={styles.logHeaderRow}>
-                      <View style={styles.logBadgeContainer}>
-                        {isCreated && (
-                          <View style={[styles.logTypePill, styles.pillCreated]}>
-                            <Plus size={10} color={THEME.colors.success} />
-                            <Text style={[styles.logTypePillText, { color: THEME.colors.success }]}>Created</Text>
-                          </View>
-                        )}
-                        {isComment && (
-                          <View style={[styles.logTypePill, styles.pillComment]}>
-                            <MessageSquare size={10} color={THEME.colors.infoLight} />
-                            <Text style={[styles.logTypePillText, { color: THEME.colors.infoLight }]}>Comment</Text>
-                          </View>
-                        )}
-                        {isDeleted && (
-                          <View style={[styles.logTypePill, styles.pillDeleted]}>
-                            <Trash2 size={10} color={THEME.colors.critical} />
-                            <Text style={[styles.logTypePillText, { color: THEME.colors.critical }]}>Deleted</Text>
-                          </View>
-                        )}
-                        {isRestored && (
-                          <View style={[styles.logTypePill, styles.pillRestored]}>
-                            <RotateCcw size={10} color={THEME.colors.notification.announcement} />
-                            <Text style={[styles.logTypePillText, { color: THEME.colors.notification.announcement }]}>Restored</Text>
-                          </View>
-                        )}
-                        {!isCreated && !isComment && !isDeleted && !isRestored && (
-                          <View style={[styles.logTypePill, styles.pillUpdated]}>
-                            <Pencil size={10} color={THEME.colors.info} />
-                            <Text style={[styles.logTypePillText, { color: THEME.colors.info }]}>Updated</Text>
-                          </View>
-                        )}
+                  return (
+                    <View key={log.id || index} style={[styles.logRow, !isLast && styles.logRowBorder]}>
+                      <View style={styles.logHeaderRow}>
+                        <View style={styles.logBadgeContainer}>
+                          {isCreated && (
+                            <View style={[styles.logTypePill, styles.pillCreated]}>
+                              <Plus size={10} color={THEME.colors.success} />
+                              <Text style={[styles.logTypePillText, { color: THEME.colors.success }]}>Created</Text>
+                            </View>
+                          )}
+                          {isComment && (
+                            <View style={[styles.logTypePill, styles.pillComment]}>
+                              <MessageSquare size={10} color={THEME.colors.infoLight} />
+                              <Text style={[styles.logTypePillText, { color: THEME.colors.infoLight }]}>Comment</Text>
+                            </View>
+                          )}
+                          {isDeleted && (
+                            <View style={[styles.logTypePill, styles.pillDeleted]}>
+                              <Trash2 size={10} color={THEME.colors.critical} />
+                              <Text style={[styles.logTypePillText, { color: THEME.colors.critical }]}>Deleted</Text>
+                            </View>
+                          )}
+                          {isRestored && (
+                            <View style={[styles.logTypePill, styles.pillRestored]}>
+                              <RotateCcw size={10} color={THEME.colors.notification.announcement} />
+                              <Text style={[styles.logTypePillText, { color: THEME.colors.notification.announcement }]}>Restored</Text>
+                            </View>
+                          )}
+                          {!isCreated && !isComment && !isDeleted && !isRestored && (
+                            <View style={[styles.logTypePill, styles.pillUpdated]}>
+                              <Pencil size={10} color={THEME.colors.info} />
+                              <Text style={[styles.logTypePillText, { color: THEME.colors.info }]}>Updated</Text>
+                            </View>
+                          )}
+                        </View>
+
+                        <Text style={styles.logTimeText}>{log.timestamp || log.timeAgo}</Text>
                       </View>
 
-                      <Text style={styles.logTimeText}>{log.timestamp || log.timeAgo}</Text>
+                      <Text style={styles.logActorLine}>
+                        by <Text style={styles.logActorName}>{log.actorName}</Text>
+                      </Text>
+
+                      {/* Comment Body */}
+                      {isComment && log.commentText ? (
+                        <View style={styles.commentBubble}>
+                          <Text style={styles.commentBodyText}>{log.commentText}</Text>
+                        </View>
+                      ) : null}
+
+                      {/* Granular Changes */}
+                      {log.changes && log.changes.length > 0 ? (
+                        <View style={styles.changesList}>
+                          {log.changes.map((ch, chIdx) => (
+                            <View key={chIdx} style={styles.changeItemRow}>
+                              <Text style={styles.changeFieldLabel}>{ch.field}:</Text>
+                              {ch.type === 'changed' ? (
+                                <View style={styles.changeDiffRow}>
+                                  <Text style={styles.changeFrom}>{ch.from}</Text>
+                                  <ArrowRight size={10} color={THEME.colors.textMuted} />
+                                  <Text style={styles.changeTo}>{ch.to}</Text>
+                                </View>
+                              ) : ch.type === 'added' ? (
+                                <View style={styles.changeActionRow}>
+                                  <UserPlus size={10} color={THEME.colors.success} />
+                                  <Text style={styles.changeAddedText}>
+                                    {ch.detail ? (ch.detail.startsWith('Added') ? ch.detail : `Added ${ch.detail}`) : 'Added'}
+                                  </Text>
+                                </View>
+                              ) : ch.type === 'removed' ? (
+                                <View style={styles.changeActionRow}>
+                                  <UserMinus size={10} color={THEME.colors.critical} />
+                                  <Text style={styles.changeRemovedText}>
+                                    {ch.detail ? (ch.detail.startsWith('Removed') ? ch.detail : `Removed ${ch.detail}`) : 'Removed'}
+                                  </Text>
+                                </View>
+                              ) : (
+                                <Text style={styles.changeGeneric}>{ch.from}</Text>
+                              )}
+                            </View>
+                          ))}
+                        </View>
+                      ) : log.description && !isComment ? (
+                        <Text style={styles.logDescriptionText}>{log.description}</Text>
+                      ) : null}
                     </View>
-
-                    <Text style={styles.logActorLine}>
-                      by <Text style={styles.logActorName}>{log.actorName}</Text>
-                    </Text>
-
-                    {/* Comment Body */}
-                    {isComment && log.commentText ? (
-                      <View style={styles.commentBubble}>
-                        <Text style={styles.commentBodyText}>{log.commentText}</Text>
-                      </View>
-                    ) : null}
-
-                    {log.description && !isComment ? (
-                      <Text style={styles.logDescriptionText}>{log.description}</Text>
-                    ) : null}
-                  </View>
-                );
-              })}
+                  );
+                })}
+              </View>
             </View>
-          </View>
-        </ScrollView>
+          </ScrollView>
+        </Animated.View>
 
         {/* Bottom Docked Comment Bar */}
         <KeyboardStickyBottomBar
-          insideKeyboardAvoidingView
+          insideKeyboardAvoidingView={false}
           bordered
           idlePaddingBottom={8}
           keyboardPaddingBottom={8}
@@ -582,17 +587,7 @@ export default function SettlementDetailScreen() {
             </TouchableOpacity>
           </View>
         </KeyboardStickyBottomBar>
-      </KeyboardAvoidingView>
-
-      <EditSettlementModal
-        visible={showEditModal}
-        settlement={settlement}
-        onClose={() => setShowEditModal(false)}
-        onSuccess={(updated) => {
-          setSettlement((prev) => (prev ? { ...prev, ...updated } : null));
-          fetchSettlement();
-        }}
-      />
+      </View>
     </SafeAreaView>
   );
 }
@@ -625,38 +620,39 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navGroupBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-  },
-  navGroupText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: THEME.colors.textSecondary,
+  headerGroupName: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 8,
+    fontSize: 16,
+    fontWeight: '700',
+    color: THEME.colors.text,
     letterSpacing: -0.2,
   },
   scrollContent: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
     paddingBottom: 40,
+    gap: 22,
   },
   heroSection: {
+    gap: 14,
     position: 'relative',
-    paddingHorizontal: 20,
-    paddingTop: 24,
-    paddingBottom: 20,
+    paddingTop: 4,
     alignItems: 'center',
   },
   heroGlowCanvas: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 160,
+    top: -20,
+    left: -18,
+    right: -18,
+    height: 180,
   },
   transferVisualContainer: {
     width: '100%',
@@ -668,7 +664,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     width: '100%',
-    paddingHorizontal: 20,
+    paddingHorizontal: 6,
   },
   avatarColumn: {
     flex: 1,
@@ -694,13 +690,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: THEME.colors.text,
   },
-  bigArrowContainer: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.25)',
+  centerArrowWrap: {
     alignItems: 'center',
     justifyContent: 'center',
     marginHorizontal: 12,
@@ -710,7 +700,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'center',
     width: '100%',
-    paddingHorizontal: 20,
+    paddingHorizontal: 6,
     marginTop: 8,
   },
   partyNameCol: {
@@ -719,7 +709,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   arrowSpacer: {
-    width: 44,
+    width: 38,
     marginHorizontal: 12,
   },
   partyNameWrap: {
@@ -821,92 +811,49 @@ const styles = StyleSheet.create({
     color: THEME.colors.textSecondary,
     fontStyle: 'italic',
   },
-  detailsSection: {
-    marginTop: 10,
-    paddingHorizontal: 20,
+  // Activity & History Section
+  historySection: {
+    gap: 10,
+    marginTop: 8,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
   },
   sectionTitle: {
     fontSize: 11,
-    fontWeight: '700',
-    color: THEME.colors.textMuted,
+    fontWeight: '800',
+    color: THEME.colors.textSecondary,
+    letterSpacing: 1.1,
     textTransform: 'uppercase',
-    letterSpacing: 0.8,
-  },
-  detailsList: {
-    backgroundColor: 'rgba(255, 255, 255, 0.02)',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.07)',
-    overflow: 'hidden',
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
-  },
-  detailRowLast: {
-    borderBottomWidth: 0,
-  },
-  detailLabel: {
-    fontSize: 13,
-    color: THEME.colors.textMuted,
-    fontWeight: '500',
-  },
-  detailValueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  detailValueText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: THEME.colors.text,
-  },
-  historySection: {
-    marginTop: 24,
-    paddingHorizontal: 20,
   },
   countBadge: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 8,
+    borderRadius: THEME.radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
   },
   countBadgeText: {
-    fontSize: 11,
+    fontSize: 10,
+    fontWeight: '700',
     color: THEME.colors.textMuted,
-    fontWeight: '600',
   },
   logsList: {
-    backgroundColor: 'rgba(255, 255, 255, 0.02)',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.07)',
-    overflow: 'hidden',
-    paddingHorizontal: 16,
-    paddingVertical: 4,
+    gap: 0,
   },
   logRow: {
     paddingVertical: 12,
+    gap: 4,
   },
   logRowBorder: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
   },
   logHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 4,
   },
   logBadgeContainer: {
     flexDirection: 'row',
@@ -915,16 +862,19 @@ const styles = StyleSheet.create({
   logTypePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    gap: 3,
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: THEME.radius.full,
   },
   pillCreated: {
     backgroundColor: 'rgba(16, 185, 129, 0.12)',
   },
+  pillUpdated: {
+    backgroundColor: 'rgba(59, 130, 246, 0.12)',
+  },
   pillComment: {
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    backgroundColor: 'rgba(96, 165, 250, 0.12)',
   },
   pillDeleted: {
     backgroundColor: 'rgba(239, 68, 68, 0.12)',
@@ -932,12 +882,9 @@ const styles = StyleSheet.create({
   pillRestored: {
     backgroundColor: 'rgba(168, 85, 247, 0.12)',
   },
-  pillUpdated: {
-    backgroundColor: 'rgba(59, 130, 246, 0.12)',
-  },
   logTypePillText: {
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   logTimeText: {
     fontSize: 11,
@@ -945,30 +892,81 @@ const styles = StyleSheet.create({
   },
   logActorLine: {
     fontSize: 12,
-    color: THEME.colors.textMuted,
-    marginBottom: 4,
+    color: THEME.colors.textSecondary,
+    marginTop: 1,
   },
   logActorName: {
+    fontWeight: '700',
     color: THEME.colors.text,
-    fontWeight: '600',
+  },
+  logDescriptionText: {
+    fontSize: 12,
+    color: THEME.colors.textSecondary,
+    lineHeight: 17,
   },
   commentBubble: {
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderRadius: 8,
-    padding: 10,
+    backgroundColor: 'rgba(96, 165, 250, 0.08)',
+    borderLeftWidth: 2.5,
+    borderLeftColor: THEME.colors.infoLight,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 6,
     marginTop: 4,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
   },
   commentBodyText: {
     fontSize: 13,
     color: THEME.colors.text,
     lineHeight: 18,
   },
-  logDescriptionText: {
-    fontSize: 12,
+  changesList: {
+    gap: 4,
+    marginTop: 4,
+    paddingTop: 4,
+  },
+  changeItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  changeFieldLabel: {
+    fontSize: 11,
+    fontWeight: '700',
     color: THEME.colors.textSecondary,
-    lineHeight: 16,
+  },
+  changeDiffRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  changeFrom: {
+    fontSize: 11,
+    color: THEME.colors.critical,
+    textDecorationLine: 'line-through',
+  },
+  changeTo: {
+    fontSize: 11,
+    color: THEME.colors.success,
+    fontWeight: '700',
+  },
+  changeActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  changeAddedText: {
+    fontSize: 11,
+    color: THEME.colors.success,
+    fontWeight: '600',
+  },
+  changeRemovedText: {
+    fontSize: 11,
+    color: THEME.colors.critical,
+    fontWeight: '600',
+  },
+  changeGeneric: {
+    fontSize: 11,
+    color: THEME.colors.textSecondary,
   },
   bottomCommentDock: {
     paddingHorizontal: 16,

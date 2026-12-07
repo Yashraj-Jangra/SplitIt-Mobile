@@ -10,6 +10,7 @@ export interface AppDataChangedEvent {
   groupId?: string;
   expenseId?: string;
   settlementId?: string;
+  authToken?: string;
   type?:
     | 'expense_created'
     | 'expense_updated'
@@ -24,6 +25,7 @@ export interface AppDataChangedEvent {
     | 'budget_updated'
     | 'members_updated'
     | 'auth_logout'
+    | 'auth_expired'
     | 'notifications_updated'
     | 'app_resumed'
     | 'network_reconnected'

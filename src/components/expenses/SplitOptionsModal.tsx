@@ -21,7 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, AlertCircle, Plus, Minus } from 'lucide-react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../common/KeyboardStickyBottomBar';
 import {
   calculateSplitAmounts,
@@ -29,8 +29,6 @@ import {
   calculateEqualPercentages,
   calculateEqualAmounts,
   calculateSplitPercentages,
-  calculateSharesPercentages,
-  calculateAmountsPercentages,
   SplitType,
 } from '@splitit/core';
 import { THEME } from '../../constants/theme';
@@ -89,6 +87,36 @@ const MODES: Array<{ type: SplitType; label: string; title: string; subtitle: st
   },
 ];
 
+function distributeBalanceDelta(
+  currentMap: Record<string, string>,
+  selected: SplitParticipantItem[],
+  delta: number,
+  priorityId?: string
+): Record<string, string> {
+  const ordered = priorityId
+    ? [
+        ...selected.filter((m) => m.id === priorityId),
+        ...selected.filter((m) => m.id !== priorityId).reverse(),
+      ]
+    : [...selected].reverse();
+
+  let remainingDelta = delta;
+  const next = { ...currentMap };
+  for (let i = 0; i < ordered.length; i++) {
+    const member = ordered[i];
+    const curVal = parseFloat(next[member.id] || '0') || 0;
+    const rawNext = parseFloat((curVal + remainingDelta).toFixed(2));
+    if (rawNext >= 0) {
+      next[member.id] = rawNext.toFixed(2);
+      remainingDelta = 0;
+      break;
+    }
+    next[member.id] = '0.00';
+    remainingDelta = rawNext;
+  }
+  return next;
+}
+
 export function SplitOptionsModal({
   visible,
   onClose,
@@ -99,7 +127,7 @@ export function SplitOptionsModal({
   participants: initialParticipants,
   onConfirm,
 }: SplitOptionsModalProps) {
-  const { currencySymbol } = useCurrency();
+  const { currencySymbol, formatCurrency } = useCurrency();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const horizontalScrollRef = useRef<ScrollViewInstance>(null);
@@ -118,65 +146,92 @@ export function SplitOptionsModal({
   const [percentageInputs, setPercentageInputs] = useState<Record<string, string>>({});
   const [sharesInputs, setSharesInputs] = useState<Record<string, number>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [focusedUserId, setFocusedUserId] = useState<string | null>(null);
 
   const effectivePayerId = payerId || currentUserId;
+  const hasInitializedRef = useRef(false);
 
   // Animated Underline Indicator via Reanimated worklet
   const tabUnderlineShared = useSharedValue(0);
 
-  // Sync state on open
+  // Sync state on open (only on false -> true transition)
   useEffect(() => {
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
     if (visible) {
-      setSplitType(normalizedInitialType);
-      setErrorMessage(null);
+      if (!hasInitializedRef.current) {
+        hasInitializedRef.current = true;
+        setSplitType(normalizedInitialType);
+        setErrorMessage(null);
 
-      const cloned = initialParticipants.map((p) => ({
-        ...p,
-        selected: p.selected !== undefined ? p.selected : true,
-        shares: p.shares && p.shares > 0 ? p.shares : 1,
-        percentage: p.percentage || 0,
-        exactAmount: p.exactAmount || 0,
-      }));
-      setItems(cloned);
+        const cloned = initialParticipants.map((p) => ({
+          ...p,
+          selected: p.selected !== undefined ? p.selected : true,
+          shares: p.shares && p.shares > 0 ? p.shares : 1,
+          percentage: p.percentage ?? 0,
+          exactAmount: p.exactAmount ?? 0,
+        }));
+        setItems(cloned);
 
-      const exactMap: Record<string, string> = {};
-      const pctMap: Record<string, string> = {};
-      const sharesMap: Record<string, number> = {};
+        const exactMap: Record<string, string> = {};
+        const pctMap: Record<string, string> = {};
+        const sharesMap: Record<string, number> = {};
 
-      const selectedMembers = cloned.filter((p) => p.selected);
-      const selectedCount = Math.max(1, selectedMembers.length);
-      const payerIdx = effectivePayerId ? selectedMembers.findIndex((p) => p.id === effectivePayerId) : -1;
-      const preferredIdx = payerIdx >= 0 ? payerIdx : 0;
-      const equalAmounts = calculateEqualAmounts(totalAmount, selectedCount, preferredIdx);
-      const equalPercentages = calculateEqualPercentages(selectedCount, preferredIdx);
+        const selectedMembers = cloned.filter((p) => p.selected);
+        const selectedCount = Math.max(1, selectedMembers.length);
+        const payerIdx = effectivePayerId ? selectedMembers.findIndex((p) => p.id === effectivePayerId) : -1;
+        const preferredIdx = payerIdx >= 0 ? payerIdx : 0;
+        const equalAmounts = calculateEqualAmounts(totalAmount, selectedCount, preferredIdx);
+        const equalPercentages = calculateEqualPercentages(selectedCount, preferredIdx);
 
-      let selIdx = 0;
-      cloned.forEach((p) => {
-        if (p.selected) {
-          exactMap[p.id] = p.exactAmount ? String(Number(p.exactAmount).toFixed(2)) : String(equalAmounts[selIdx].toFixed(2));
-          pctMap[p.id] = p.percentage ? String(Number(p.percentage).toFixed(2)) : String(equalPercentages[selIdx].toFixed(2));
-          selIdx++;
-        } else {
-          exactMap[p.id] = '0.00';
-          pctMap[p.id] = '0.00';
-        }
-        sharesMap[p.id] = p.shares && p.shares > 0 ? p.shares : 1;
-      });
+        let selIdx = 0;
+        cloned.forEach((p, idx) => {
+          const orig = initialParticipants[idx];
+          if (p.selected) {
+            const hasSavedExact =
+              normalizedInitialType === 'unequally' &&
+              typeof orig?.exactAmount === 'number' &&
+              Number.isFinite(orig.exactAmount);
+            const hasSavedPct =
+              normalizedInitialType === 'by_percentage' &&
+              typeof orig?.percentage === 'number' &&
+              Number.isFinite(orig.percentage);
 
-      setExactInputs(exactMap);
-      setPercentageInputs(pctMap);
-      setSharesInputs(sharesMap);
+            exactMap[p.id] = hasSavedExact
+              ? Number(orig.exactAmount).toFixed(2)
+              : equalAmounts[selIdx].toFixed(2);
+            pctMap[p.id] = hasSavedPct
+              ? Number(orig.percentage).toFixed(2)
+              : equalPercentages[selIdx].toFixed(2);
+            selIdx++;
+          } else {
+            exactMap[p.id] = '0.00';
+            pctMap[p.id] = '0.00';
+          }
+          sharesMap[p.id] = p.shares && p.shares > 0 ? p.shares : 1;
+        });
 
-      const initialIdx = MODES.findIndex((m) => m.type === normalizedInitialType);
-      const targetIdx = initialIdx >= 0 ? initialIdx : 0;
+        setExactInputs(exactMap);
+        setPercentageInputs(pctMap);
+        setSharesInputs(sharesMap);
+        setFocusedUserId(effectivePayerId || cloned[0]?.id || null);
 
-      tabUnderlineShared.value = targetIdx;
+        const initialIdx = MODES.findIndex((m) => m.type === normalizedInitialType);
+        const targetIdx = initialIdx >= 0 ? initialIdx : 0;
 
-      setTimeout(() => {
-        horizontalScrollRef.current?.scrollTo({ x: targetIdx * width, animated: false });
-      }, 50);
+        tabUnderlineShared.value = targetIdx;
+
+        scrollTimer = setTimeout(() => {
+          horizontalScrollRef.current?.scrollTo({ x: targetIdx * width, animated: false });
+        }, 50);
+      }
+    } else {
+      hasInitializedRef.current = false;
     }
-  }, [visible, initialSplitType, initialParticipants, totalAmount, width, effectivePayerId]);
+
+    return () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+    };
+  }, [visible, normalizedInitialType, initialParticipants, totalAmount, width, effectivePayerId, tabUnderlineShared]);
 
   const selectedCount = useMemo(() => items.filter((p) => p.selected).length, [items]);
 
@@ -271,127 +326,61 @@ export function SplitOptionsModal({
     }, 0);
   }, [items, sharesInputs]);
 
-  // Balanced state indicator
+  // Balanced state indicator (aligned with validateSplit FLOAT_EPS = 0.01)
   const isModeBalanced = useMemo(() => {
     if (selectedCount === 0) return false;
     if (splitType === 'equally') return true;
-    if (splitType === 'unequally') return Math.abs(exactRemaining) < 0.005;
-    if (splitType === 'by_percentage') return Math.abs(percentageRemaining) < 0.005;
+    if (splitType === 'unequally') return Math.abs(exactRemaining) <= 0.01;
+    if (splitType === 'by_percentage') return Math.abs(percentageRemaining) <= 0.01;
     if (splitType === 'by_shares') return totalShares > 0;
     return true;
   }, [selectedCount, splitType, exactRemaining, percentageRemaining, totalShares]);
 
   const toggleSelectMember = (id: string) => {
     haptics.tap();
-    setItems((prev) => {
-      const updated = prev.map((p) => (p.id === id ? { ...p, selected: !p.selected } : p));
-      const sel = updated.filter((p) => p.selected);
-      const sCount = sel.length;
-      if (sCount > 0) {
-        const payerIdx = effectivePayerId ? sel.findIndex((p) => p.id === effectivePayerId) : -1;
-        const preferredIdx = payerIdx >= 0 ? payerIdx : 0;
-        const eqAmounts = calculateEqualAmounts(totalAmount, sCount, preferredIdx);
-        const eqPcts = calculateEqualPercentages(sCount, preferredIdx);
-
-        setExactInputs((oldExact) => {
-          const next = { ...oldExact };
-          let idx = 0;
-          updated.forEach((p) => {
-            next[p.id] = p.selected ? String(eqAmounts[idx++].toFixed(2)) : '0.00';
-          });
-          return next;
-        });
-
-        setPercentageInputs((oldPct) => {
-          const next = { ...oldPct };
-          let idx = 0;
-          updated.forEach((p) => {
-            next[p.id] = p.selected ? String(eqPcts[idx++].toFixed(2)) : '0.00';
-          });
-          return next;
-        });
-      } else {
-        setExactInputs((oldExact) => {
-          const next = { ...oldExact };
-          updated.forEach((p) => {
-            next[p.id] = '0.00';
-          });
-          return next;
-        });
-        setPercentageInputs((oldPct) => {
-          const next = { ...oldPct };
-          updated.forEach((p) => {
-            next[p.id] = '0.00';
-          });
-          return next;
-        });
-      }
-      return updated;
-    });
+    const target = items.find((p) => p.id === id);
+    const willBeSelected = target ? !target.selected : false;
+    if (willBeSelected) {
+      setFocusedUserId(id);
+    }
+    setItems((prev) => prev.map((p) => (p.id === id ? { ...p, selected: willBeSelected } : p)));
     setErrorMessage(null);
   };
 
   const handleToggleAll = () => {
     haptics.tap();
     const shouldSelectAll = selectedCount < items.length;
-    setItems((prev) => {
-      const updated = prev.map((p) => ({ ...p, selected: shouldSelectAll }));
-      const sCount = shouldSelectAll ? updated.length : 0;
-      if (sCount > 0) {
-        const payerIdx = effectivePayerId ? updated.findIndex((p) => p.id === effectivePayerId) : -1;
-        const preferredIdx = payerIdx >= 0 ? payerIdx : 0;
-        const eqAmounts = calculateEqualAmounts(totalAmount, sCount, preferredIdx);
-        const eqPcts = calculateEqualPercentages(sCount, preferredIdx);
-        const nextExact: Record<string, string> = {};
-        const nextPct: Record<string, string> = {};
-        let idx = 0;
-        updated.forEach((p) => {
-          nextExact[p.id] = String(eqAmounts[idx].toFixed(2));
-          nextPct[p.id] = String(eqPcts[idx].toFixed(2));
-          idx++;
-        });
-        setExactInputs(nextExact);
-        setPercentageInputs(nextPct);
-      } else {
-        const nextExact: Record<string, string> = {};
-        const nextPct: Record<string, string> = {};
-        updated.forEach((p) => {
-          nextExact[p.id] = '0.00';
-          nextPct[p.id] = '0.00';
-        });
-        setExactInputs(nextExact);
-        setPercentageInputs(nextPct);
-      }
-      return updated;
-    });
+    setItems((prev) => prev.map((p) => ({ ...p, selected: shouldSelectAll })));
     setErrorMessage(null);
+  };
+
+  const getAutoBalanceTargetId = (selected: SplitParticipantItem[]): string | undefined => {
+    const target =
+      (focusedUserId && selected.find((p) => p.id === focusedUserId)) ||
+      (effectivePayerId && selected.find((p) => p.id === effectivePayerId)) ||
+      selected[selected.length - 1];
+    return target?.id;
   };
 
   const handleAutoBalancePercentage = () => {
     haptics.tick();
+    if (totalAmount <= 0) return;
     const selected = items.filter((p) => p.selected);
     if (selected.length === 0) return;
-    const lastMember = selected[selected.length - 1];
-    const curVal = parseFloat(percentageInputs[lastMember.id] || '0') || 0;
-    const adjusted = Math.max(0, parseFloat((curVal + percentageRemaining).toFixed(2)));
-    setPercentageInputs((prev) => ({
-      ...prev,
-      [lastMember.id]: adjusted.toFixed(2),
-    }));
+
+    const priorityId = getAutoBalanceTargetId(selected);
+    setPercentageInputs((prev) => distributeBalanceDelta(prev, selected, percentageRemaining, priorityId));
     setErrorMessage(null);
   };
 
   const handleAutoBalanceExact = () => {
     haptics.tick();
+    if (totalAmount <= 0) return;
     const selected = items.filter((p) => p.selected);
     if (selected.length === 0) return;
-    const lastMember = selected[selected.length - 1];
-    const curVal = parseFloat(exactInputs[lastMember.id] || '0') || 0;
-    const adjusted = Math.max(0, parseFloat((curVal + exactRemaining).toFixed(2)));
-    setExactInputs((prev) => ({
-      ...prev,
-      [lastMember.id]: adjusted.toFixed(2),
-    }));
+
+    const priorityId = getAutoBalanceTargetId(selected);
+    setExactInputs((prev) => distributeBalanceDelta(prev, selected, exactRemaining, priorityId));
     setErrorMessage(null);
   };
 
@@ -448,6 +437,12 @@ export function SplitOptionsModal({
   };
 
   const handleConfirm = () => {
+    if (totalAmount <= 0) {
+      haptics.error();
+      setErrorMessage('Please enter an expense amount greater than 0 before saving split.');
+      return;
+    }
+
     if (selectedCount === 0) {
       haptics.error();
       setErrorMessage('Please select at least one person to split with.');
@@ -473,7 +468,7 @@ export function SplitOptionsModal({
       if (validation.field === 'participants') {
         if (validation.kind === 'amounts') {
           setErrorMessage(
-            `Total allocated (${currencySymbol}${validation.totalOwed.toFixed(2)}) must equal ${currencySymbol}${validation.totalAmount.toFixed(2)}.`
+            `Total allocated (${formatCurrency(validation.totalOwed, { decimals: 2 })}) must equal ${formatCurrency(validation.totalAmount, { decimals: 2 })}.`
           );
         } else if (validation.kind === 'percentage') {
           setErrorMessage(
@@ -585,23 +580,31 @@ export function SplitOptionsModal({
             style={styles.horizontalScroll}
           >
             {MODES.map((mode) => {
-              const perShareAmount = totalShares > 0 ? totalAmount / totalShares : 0;
-              const equalShare = selectedCount > 0 ? totalAmount / selectedCount : 0;
-
               return (
                 <View key={mode.type} style={{ width, flex: 1 }}>
-                  <ScrollView
+                  <KeyboardAwareScrollView
                     style={styles.verticalList}
                     contentContainerStyle={styles.verticalListContent}
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="on-drag"
                     showsVerticalScrollIndicator={false}
+                    bottomOffset={Platform.OS === 'ios' ? 70 : 80}
                   >
                     {/* Mode Header Banner (Splitwise Style) */}
                     <View style={styles.modeHeaderBanner}>
                       <Text style={styles.modeBannerTitle}>{mode.title}</Text>
                       <Text style={styles.modeBannerSubtitle}>{mode.subtitle}</Text>
                     </View>
+
+                    {/* Zero Amount Notice Strip when amount <= 0 */}
+                    {totalAmount <= 0 && (
+                      <View style={styles.zeroAmountStrip}>
+                        <AlertCircle size={14} color={THEME.colors.warning} />
+                        <Text style={styles.zeroAmountText}>
+                          Enter an expense amount greater than 0 to customize split allocation.
+                        </Text>
+                      </View>
+                    )}
 
                     {/* Participant Rows */}
                     {items.map((p) => {
@@ -618,24 +621,16 @@ export function SplitOptionsModal({
 
                       // 2. Unequal mode values (strict 2-decimal percentage & exact amount)
                       const userExact = parseFloat(exactInputs[p.id] || '0') || 0;
-                      const liveExactPct = isSelected
-                        ? (splitPercentages[p.id] !== undefined ? splitPercentages[p.id] : (totalAmount > 0 ? (userExact / totalAmount) * 100 : 0))
-                        : 0;
+                      const liveExactPct = isSelected && totalAmount > 0 ? (userExact / totalAmount) * 100 : 0;
 
-                      // 3. Percentage mode values (reconciled price matching 100.00% total)
+                      // 3. Percentage mode values (direct mathematical percentage of totalAmount)
                       const userPct = parseFloat(percentageInputs[p.id] || '0') || 0;
-                      const livePctPrice = isSelected
-                        ? (splitBreakdown[p.id] !== undefined ? splitBreakdown[p.id] : (totalAmount * userPct) / 100)
-                        : 0;
+                      const livePctPrice = isSelected && totalAmount > 0 ? (totalAmount * userPct) / 100 : 0;
 
-                      // 4. Shares mode values (reconciled share amount & 2-decimal share percentage summing to 100.00%)
+                      // 4. Shares mode values (direct share ratio of totalAmount)
                       const userShares = sharesInputs[p.id] || 1;
-                      const liveSharePrice = isSelected
-                        ? (splitBreakdown[p.id] !== undefined ? splitBreakdown[p.id] : 0)
-                        : 0;
-                      const liveSharePct = isSelected
-                        ? (splitPercentages[p.id] !== undefined ? splitPercentages[p.id] : 0)
-                        : 0;
+                      const liveSharePrice = isSelected && totalShares > 0 ? (totalAmount * userShares) / totalShares : 0;
+                      const liveSharePct = totalShares > 0 ? (userShares / totalShares) * 100 : 0;
 
                       return (
                         <TouchableOpacity
@@ -644,7 +639,13 @@ export function SplitOptionsModal({
                             styles.participantRow,
                             !isSelected && styles.participantRowUnselected,
                           ]}
-                          onPress={() => toggleSelectMember(p.id)}
+                          onPress={() => {
+                            if (isSelected && (mode.type === 'unequally' || mode.type === 'by_percentage')) {
+                              setFocusedUserId(p.id);
+                            } else {
+                              toggleSelectMember(p.id);
+                            }
+                          }}
                           activeOpacity={0.7}
                         >
                           {/* 1. Selection Checkbox on Left across ALL modes */}
@@ -686,19 +687,19 @@ export function SplitOptionsModal({
                             {isSelected ? (
                               mode.type === 'equally' ? (
                                 <Text style={styles.memberSublineHighlight}>
-                                  = {currencySymbol}${liveEqualPrice.toFixed(2)} ({liveEqualPct.toFixed(2)}%)
+                                  = {formatCurrency(liveEqualPrice, { decimals: 2 })} ({liveEqualPct.toFixed(2)}%)
                                 </Text>
                               ) : mode.type === 'unequally' ? (
                                 <Text style={styles.memberSubline}>
-                                  {liveExactPct.toFixed(2)}% of total
+                                  = {formatCurrency(userExact, { decimals: 2 })} ({liveExactPct.toFixed(2)}% of total)
                                 </Text>
                               ) : mode.type === 'by_percentage' ? (
                                 <Text style={styles.memberSublineHighlight}>
-                                  = {currencySymbol}${livePctPrice.toFixed(2)}
+                                  = {formatCurrency(livePctPrice, { decimals: 2 })} ({userPct.toFixed(2)}%)
                                 </Text>
                               ) : mode.type === 'by_shares' ? (
                                 <Text style={styles.memberSublineHighlight}>
-                                  = {currencySymbol}${liveSharePrice.toFixed(2)} ({liveSharePct.toFixed(2)}%)
+                                  = {formatCurrency(liveSharePrice, { decimals: 2 })} ({userShares} {userShares === 1 ? 'share' : 'shares'} · {liveSharePct.toFixed(2)}%)
                                 </Text>
                               ) : null
                             ) : (
@@ -710,9 +711,9 @@ export function SplitOptionsModal({
                           {mode.type === 'equally' ? (
                             <View style={styles.equalRightStatus}>
                               {isSelected ? (
-                                <Text style={styles.equalShareText}>{currencySymbol}{liveEqualPrice.toFixed(2)}</Text>
+                                <Text style={styles.equalShareText}>{formatCurrency(liveEqualPrice, { decimals: 2 })}</Text>
                               ) : (
-                                <Text style={styles.equalShareTextMuted}>{currencySymbol}0.00</Text>
+                                <Text style={styles.equalShareTextMuted}>{formatCurrency(0, { decimals: 2 })}</Text>
                               )}
                             </View>
                           ) : (
@@ -725,12 +726,14 @@ export function SplitOptionsModal({
                                   style={[
                                     styles.exactInputBox,
                                     !isSelected && styles.exactInputBoxLocked,
+                                    focusedUserId === p.id && isSelected && styles.exactInputBoxFocused,
                                   ]}
                                 >
                                   <Text
                                     style={[
                                       styles.currencyPrefix,
                                       !isSelected && styles.currencyPrefixLocked,
+                                      focusedUserId === p.id && isSelected && styles.currencyPrefixFocused,
                                     ]}
                                   >
                                     {currencySymbol}
@@ -744,8 +747,9 @@ export function SplitOptionsModal({
                                     placeholderTextColor={THEME.colors.textMuted}
                                     keyboardType="decimal-pad"
                                     returnKeyType="done"
-                                    value={isSelected ? (exactInputs[p.id] || '') : '0.00'}
-                                    editable={isSelected}
+                                    value={exactInputs[p.id] !== undefined ? exactInputs[p.id] : '0.00'}
+                                    editable={isSelected && totalAmount > 0}
+                                    onFocus={() => setFocusedUserId(p.id)}
                                     onChangeText={(t) => handleExactChange(p.id, t)}
                                   />
                                 </View>
@@ -756,6 +760,7 @@ export function SplitOptionsModal({
                                   style={[
                                     styles.exactInputBox,
                                     !isSelected && styles.exactInputBoxLocked,
+                                    focusedUserId === p.id && isSelected && styles.exactInputBoxFocused,
                                   ]}
                                 >
                                   <TextInput
@@ -767,14 +772,16 @@ export function SplitOptionsModal({
                                     placeholderTextColor={THEME.colors.textMuted}
                                     keyboardType="decimal-pad"
                                     returnKeyType="done"
-                                    value={isSelected ? (percentageInputs[p.id] || '') : '0.00'}
-                                    editable={isSelected}
+                                    value={percentageInputs[p.id] !== undefined ? percentageInputs[p.id] : '0.00'}
+                                    editable={isSelected && totalAmount > 0}
+                                    onFocus={() => setFocusedUserId(p.id)}
                                     onChangeText={(t) => handlePercentageChange(p.id, t)}
                                   />
                                   <Text
                                     style={[
                                       styles.percentSuffix,
                                       !isSelected && styles.percentSuffixLocked,
+                                      focusedUserId === p.id && isSelected && styles.percentSuffixFocused,
                                     ]}
                                   >
                                     %
@@ -840,7 +847,7 @@ export function SplitOptionsModal({
                         </TouchableOpacity>
                       );
                     })}
-                  </ScrollView>
+                  </KeyboardAwareScrollView>
                 </View>
               );
             })}
@@ -867,7 +874,7 @@ export function SplitOptionsModal({
                 {splitType === 'equally' ? (
                   <>
                     <Text style={styles.bottomMainStat}>
-                      {currencySymbol}${(selectedCount > 0 ? totalAmount / selectedCount : 0).toFixed(2)}/person
+                      {formatCurrency(selectedCount > 0 ? totalAmount / selectedCount : 0, { decimals: 2 })}/person
                     </Text>
                     <Text style={[styles.bottomSubStat, styles.textMint]}>
                       {selectedCount} of {items.length} people included
@@ -876,7 +883,7 @@ export function SplitOptionsModal({
                 ) : splitType === 'unequally' ? (
                   <>
                     <Text style={styles.bottomMainStat}>
-                      {currencySymbol}${exactSum.toFixed(2)} of {currencySymbol}${totalAmount.toFixed(2)}
+                      {formatCurrency(exactSum, { decimals: 2 })} of {formatCurrency(totalAmount, { decimals: 2 })}
                     </Text>
                     {isModeBalanced ? (
                       <Text style={[styles.bottomSubStat, styles.textMint]}>
@@ -886,8 +893,8 @@ export function SplitOptionsModal({
                       <TouchableOpacity onPress={handleAutoBalanceExact} activeOpacity={0.7}>
                         <Text style={[styles.bottomSubStat, styles.textWarning]}>
                           {exactRemaining > 0
-                            ? `${currencySymbol}${exactRemaining.toFixed(2)} left · Tap to balance`
-                            : `${currencySymbol}${Math.abs(exactRemaining).toFixed(2)} over · Tap to balance`}
+                            ? `${formatCurrency(exactRemaining, { decimals: 2 })} left · Tap to balance`
+                            : `${formatCurrency(Math.abs(exactRemaining), { decimals: 2 })} over · Tap to balance`}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -904,7 +911,7 @@ export function SplitOptionsModal({
                         <Text style={[styles.bottomSubStat, styles.textWarning]}>
                           {percentageRemaining > 0
                             ? `${percentageRemaining.toFixed(2)}% left · Tap to balance`
-                            : `${Math.abs(percentageRemaining).toFixed(2)} over · Tap to balance`}
+                            : `${Math.abs(percentageRemaining).toFixed(2)}% over · Tap to balance`}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -915,7 +922,7 @@ export function SplitOptionsModal({
                       {totalShares} total {totalShares === 1 ? 'share' : 'shares'}
                     </Text>
                     <Text style={[styles.bottomSubStat, styles.textMint]}>
-                      {currencySymbol}${(totalShares > 0 ? totalAmount / totalShares : 0).toFixed(2)}/share
+                      {formatCurrency(totalShares > 0 ? totalAmount / totalShares : 0, { decimals: 2 })}/share
                     </Text>
                   </>
                 )}
@@ -1142,9 +1149,38 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     minWidth: 85,
   },
+  exactInputBoxFocused: {
+    borderBottomColor: THEME.colors.primary,
+    borderBottomWidth: 2,
+  },
   exactInputBoxLocked: {
     borderBottomColor: THEME.colors.hairlineLight,
     opacity: 0.5,
+  },
+  currencyPrefixFocused: {
+    color: THEME.colors.primary,
+  },
+  percentSuffixFocused: {
+    color: THEME.colors.primary,
+  },
+  zeroAmountStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: THEME.spacing.lg,
+    marginBottom: THEME.spacing.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: `${THEME.colors.warning}15`,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: `${THEME.colors.warning}30`,
+  },
+  zeroAmountText: {
+    flex: 1,
+    fontSize: 12,
+    color: THEME.colors.warning,
+    fontWeight: THEME.typography.weight.medium,
   },
   currencyPrefix: {
     fontSize: 14,

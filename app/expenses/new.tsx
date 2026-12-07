@@ -45,7 +45,8 @@ import { authService } from '../../src/services/auth.service';
 import { settingsService } from '../../src/services/settings.service';
 import { appEventEmitter } from '../../src/services/event-emitter';
 import { CategoryIcon } from '../../src/utils/category-icons';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { parseExpenseDisplayDate } from '../../src/utils/date-utils';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { PayerSelectModal, MultiPayerEntry } from '../../src/components/expenses/PayerSelectModal';
 import { PrimaryActionButton } from '@/components/common/PrimaryActionButton';
 import { KeyboardStickyBottomBar } from '@/components/common/KeyboardStickyBottomBar';
@@ -70,6 +71,7 @@ interface FormSnapshot {
   multiPayers: MultiPayerEntry[];
   splitMode: SplitType;
   participants: SplitParticipantItem[];
+  receiptImageUrl: string;
 }
 
 export default function NewExpenseModal() {
@@ -244,7 +246,15 @@ export default function NewExpenseModal() {
         setIsUploadingReceipt(true);
         haptics.tap();
         const uploaded = await expenseService.uploadReceiptImage(localUri);
-        setReceiptImageUrl(uploaded || localUri);
+        if (!uploaded) {
+          haptics.error();
+          Alert.alert(
+            'Upload Failed',
+            'Could not upload receipt image to server. Please check your connection and try again.'
+          );
+          return;
+        }
+        setReceiptImageUrl(uploaded);
         haptics.saveSuccess();
       }
     } catch {
@@ -295,11 +305,11 @@ export default function NewExpenseModal() {
   const [isDefaultGroupChecked, setIsDefaultGroupChecked] = useState(false);
 
   // Current User State
-  const [currentUserId, setCurrentUserId] = useState<string>('u1');
+  const [currentUserId, setCurrentUserId] = useState<string>('');
 
   // Payer & Split Mode State
   const [payerType, setPayerType] = useState<'single' | 'multiple'>('single');
-  const [singlePayerId, setSinglePayerId] = useState<string>('u1');
+  const [singlePayerId, setSinglePayerId] = useState<string>('');
   const [multiPayers, setMultiPayers] = useState<MultiPayerEntry[]>([]);
   const [splitMode, setSplitMode] = useState<SplitType>('equally');
 
@@ -382,10 +392,10 @@ export default function NewExpenseModal() {
     const init = async () => {
       try {
         const user = await authService.getCachedUser();
-        const curId = user?.id || 'u1';
+        const curId = user?.id || '';
         if (isMounted) {
           setCurrentUserId(curId);
-          setSinglePayerId(curId);
+          setSinglePayerId((prev) => prev || curId);
         }
 
         // Fast in-memory preview (0ms)
@@ -399,12 +409,12 @@ export default function NewExpenseModal() {
 
         if (isEditMode && expenseId) {
           setIsLoadingExisting(true);
-          // Try fast cache hydration first
-          const cached = await expenseService.getCachedExpenseDetails(expenseId);
-          let exp = cached;
-          if (!exp) {
-            exp = await expenseService.getExpenseDetails(expenseId, params.groupId);
-          }
+          // Revalidate authoritative server details first so split ratios, dates & receipts aren't hydrated from stale summary caches
+          const [fresh, cached] = await Promise.all([
+            expenseService.getExpenseDetails(expenseId, params.groupId),
+            expenseService.getCachedExpenseDetails(expenseId),
+          ]);
+          const exp = fresh || cached;
 
           if (exp && isMounted) {
             const targetGroupId = exp.groupId || params.groupId || '';
@@ -416,10 +426,8 @@ export default function NewExpenseModal() {
             if (exp.notes) setShowNotesInput(true);
             if (exp.receiptImageUrl) setReceiptImageUrl(exp.receiptImageUrl);
 
-            if (exp.rawDate || exp.date) {
-              const parsedDate = new Date(exp.rawDate || exp.date);
-              if (!isNaN(parsedDate.getTime())) setExpenseDate(parsedDate);
-            }
+            const parsedDate = parseExpenseDisplayDate(exp.rawDate, exp.date);
+            if (parsedDate) setExpenseDate(parsedDate);
 
             const rawSub = exp.category?.sub || 'Other';
             const subCat = rawSub.toLowerCase() === 'others' ? 'Other' : rawSub;
@@ -452,12 +460,18 @@ export default function NewExpenseModal() {
               exp.splitType === 'shares'
                 ? 'by_shares'
                 : exp.splitType === 'percentage'
-                ? 'by_percentage'
-                : (exp.splitType as SplitType) || 'equally';
+                  ? 'by_percentage'
+                  : (exp.splitType as SplitType) || 'equally';
             setSplitMode(normSplit);
 
             const mappedParticipants: SplitParticipantItem[] = groupMemberList.map((m) => {
               const matched = exp.participants.find((p) => p.userId === m.id);
+              const inferredPct =
+                matched?.percentage !== undefined
+                  ? matched.percentage
+                  : normSplit === 'by_percentage' && exp.amount > 0 && matched
+                    ? parseFloat(((matched.amountOwed / exp.amount) * 100).toFixed(2))
+                    : 0;
               return {
                 id: m.id,
                 name: m.name,
@@ -465,8 +479,8 @@ export default function NewExpenseModal() {
                   m.avatarUrl ||
                   'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=120&auto=format&fit=crop',
                 selected: !!matched,
-                shares: 1,
-                percentage: 0,
+                shares: matched?.shares && matched.shares > 0 ? matched.shares : 1,
+                percentage: inferredPct,
                 exactAmount: matched?.amountOwed || 0,
               };
             });
@@ -500,15 +514,14 @@ export default function NewExpenseModal() {
               category: subCat,
               masterCategory: masterCat,
               notes: exp.notes || '',
-              date: (exp.rawDate || exp.date)
-                ? new Date(exp.rawDate || exp.date).toDateString()
-                : new Date().toDateString(),
+              date: (parsedDate || new Date()).toDateString(),
               groupId: targetGroupId,
               payerType: pType,
               singlePayerId: sPayerId,
               multiPayers: mPayers.map((p) => ({ ...p })),
               splitMode: normSplit,
               participants: mappedParticipants.map((p) => ({ ...p })),
+              receiptImageUrl: exp.receiptImageUrl || '',
             });
           }
           setIsLoadingExisting(false);
@@ -709,6 +722,16 @@ export default function NewExpenseModal() {
     await loadGroupMembers(groupId);
   };
 
+  const payerMembers = useMemo(
+    () =>
+      participants.map((p) => ({
+        id: p.id,
+        name: p.name,
+        avatarUrl: p.avatarUrl,
+      })),
+    [participants]
+  );
+
   const hasChanges = useMemo(() => {
     if (!isEditMode) return true;
     if (!initialSnapshot) return false;
@@ -722,6 +745,7 @@ export default function NewExpenseModal() {
     if (selectedGroupId !== initialSnapshot.groupId) return true;
     if (payerType !== initialSnapshot.payerType) return true;
     if (splitMode !== initialSnapshot.splitMode) return true;
+    if ((receiptImageUrl || '') !== initialSnapshot.receiptImageUrl) return true;
 
     if (payerType === 'single') {
       if (singlePayerId !== initialSnapshot.singlePayerId) return true;
@@ -763,6 +787,7 @@ export default function NewExpenseModal() {
     multiPayers,
     splitMode,
     participants,
+    receiptImageUrl,
   ]);
 
   const handleSave = async () => {
@@ -948,11 +973,7 @@ export default function NewExpenseModal() {
               },
             ]}
           >
-            <KeyboardAvoidingView
-              style={styles.keyboardContainer}
-              behavior="padding"
-              keyboardVerticalOffset={insets.top + (Platform.OS === 'ios' ? 8 : 12)}
-            >
+            <View style={styles.keyboardContainer}>
               {/* Sleek Minimal Header */}
               <View style={styles.header}>
                 <TouchableOpacity
@@ -963,608 +984,615 @@ export default function NewExpenseModal() {
                   <X size={20} color={THEME.colors.textSecondary} />
                 </TouchableOpacity>
 
-          {/* Group display in header */}
-          <View style={styles.headerTitleWrap}>
-            <Text style={styles.headerTitle}>
-              {isEditMode ? 'Edit expense' : 'Add an expense'}
-            </Text>
-            {activeGroup ? (
-              <TouchableOpacity
-                onPress={() => {
-                  haptics.tap();
-                  setShowGroupModal(true);
-                }}
-                activeOpacity={0.7}
-                style={styles.headerGroupBadge}
-              >
-                <Text style={styles.headerGroupText} numberOfLines={1}>
-                  in <Text style={styles.headerGroupNameHighlight}>{activeGroup.name}</Text>
-                </Text>
-                <ChevronDown size={11} color={currentAccent.primary} />
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                onPress={() => {
-                  haptics.tap();
-                  setShowGroupModal(true);
-                }}
-                activeOpacity={0.7}
-                style={styles.headerGroupBadge}
-              >
-                <Text style={[styles.headerGroupPromptText, { color: currentAccent.primary }]}>Select group ▾</Text>
-              </TouchableOpacity>
-            )}
-          </View>
+                {/* Group display in header */}
+                <View style={styles.headerTitleWrap}>
+                  <Text style={styles.headerTitle}>
+                    {isEditMode ? 'Edit expense' : 'Add an expense'}
+                  </Text>
+                  {activeGroup ? (
+                    <TouchableOpacity
+                      onPress={() => {
+                        haptics.tap();
+                        setShowGroupModal(true);
+                      }}
+                      activeOpacity={0.7}
+                      style={styles.headerGroupBadge}
+                    >
+                      <Text style={styles.headerGroupText} numberOfLines={1}>
+                        in <Text style={styles.headerGroupNameHighlight}>{activeGroup.name}</Text>
+                      </Text>
+                      <ChevronDown size={11} color={currentAccent.primary} />
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      onPress={() => {
+                        haptics.tap();
+                        setShowGroupModal(true);
+                      }}
+                      activeOpacity={0.7}
+                      style={styles.headerGroupBadge}
+                    >
+                      <Text style={[styles.headerGroupPromptText, { color: currentAccent.primary }]}>Select group ▾</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
 
-          {!isEditMode && (
-            <TouchableOpacity
-              onPress={() => {
-                haptics.tap();
-                router.push('/ai/scanner');
-              }}
-              style={styles.scanBtn}
-              activeOpacity={0.8}
-            >
-              <Camera size={14} color={currentAccent.primary} />
-              <Text style={styles.scanBtnText}>Scan</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Scrollable Form Body */}
-        <ScrollView
-          style={styles.scrollArea}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 + insets.bottom }]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Hero Details Block: Category Left + Underline Inputs Right */}
-          <View style={styles.detailsHeroRow}>
-            {/* Left: Category Icon Box + Name below */}
-            <TouchableOpacity
-              style={styles.categoryIconBtn}
-              onPress={() => {
-                haptics.tap();
-                setShowCategoryModal(true);
-              }}
-              activeOpacity={0.7}
-            >
-              <View style={styles.categoryIconBox}>
-                <CategoryIcon
-                  subCategory={category}
-                  masterCategory={masterCategory}
-                  size={28}
-                  color={currentAccent.primary}
-                />
-              </View>
-              <Text style={styles.categoryNameLabel} numberOfLines={1}>
-                {category}
-              </Text>
-            </TouchableOpacity>
-
-            {/* Right: Description & Amount Underline Fields */}
-            <View style={styles.detailsInputsCol}>
-              {/* Description Input with Underline */}
-              <View style={styles.descriptionUnderlineRow}>
-                <TextInput
-                  style={styles.descriptionUnderlineInput}
-                  value={description}
-                  onChangeText={setDescription}
-                  placeholder="Description"
-                  placeholderTextColor={THEME.colors.textMuted}
-                  autoCapitalize="sentences"
-                  returnKeyType="next"
-                  onSubmitEditing={() => amountInputRef.current?.focus()}
-                />
+                {!isEditMode && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      haptics.tap();
+                      router.push('/ai/scanner');
+                    }}
+                    style={styles.scanBtn}
+                    activeOpacity={0.8}
+                  >
+                    <Camera size={14} color={currentAccent.primary} />
+                    <Text style={styles.scanBtnText}>Scan</Text>
+                  </TouchableOpacity>
+                )}
               </View>
 
-              {/* AI Category Suggestion Chip if predicted */}
-              {predictedCategory && predictedCategory.sub !== category && (
+              {/* Scrollable Form Body */}
+              <KeyboardAwareScrollView
+                style={styles.scrollArea}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: 140 + insets.bottom }]}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                showsVerticalScrollIndicator={false}
+                bottomOffset={Platform.OS === 'ios' ? 70 : 80}
+              >
+                {/* Hero Details Block: Category Left + Underline Inputs Right */}
+                <View style={styles.detailsHeroRow}>
+                  {/* Left: Category Icon Box + Name below */}
+                  <TouchableOpacity
+                    style={styles.categoryIconBtn}
+                    onPress={() => {
+                      haptics.tap();
+                      setShowCategoryModal(true);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <View style={styles.categoryIconBox}>
+                      <CategoryIcon
+                        subCategory={category}
+                        masterCategory={masterCategory}
+                        size={28}
+                        color={currentAccent.primary}
+                      />
+                    </View>
+                    <Text style={styles.categoryNameLabel} numberOfLines={1}>
+                      {category}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {/* Right: Description & Amount Underline Fields */}
+                  <View style={styles.detailsInputsCol}>
+                    {/* Description Input with Underline */}
+                    <View style={styles.descriptionUnderlineRow}>
+                      <TextInput
+                        style={styles.descriptionUnderlineInput}
+                        value={description}
+                        onChangeText={setDescription}
+                        placeholder="Description"
+                        placeholderTextColor={THEME.colors.textMuted}
+                        autoCapitalize="sentences"
+                        returnKeyType="next"
+                        onSubmitEditing={() => amountInputRef.current?.focus()}
+                      />
+                    </View>
+
+                    {/* AI Category Suggestion Chip if predicted */}
+                    {predictedCategory && predictedCategory.sub !== category && (
+                      <TouchableOpacity
+                        style={styles.aiSuggestionChip}
+                        onPress={() => {
+                          haptics.tap();
+                          setCategory(predictedCategory.sub);
+                          setMasterCategory(predictedCategory.master);
+                          setUserOverriddenCategory(true);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Sparkles size={11} color={THEME.colors.aiLight} />
+                        <Text style={styles.aiSuggestionText}>
+                          Category: <Text style={{ fontWeight: '700', color: THEME.colors.text }}>{predictedCategory.sub}</Text>
+                        </Text>
+                        <Text style={styles.aiApplyLabel}>Apply</Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {/* Amount Input with Currency Symbol and Underline */}
+                    <View style={styles.amountUnderlineRow}>
+                      <Text style={[styles.currencyPrefix, { color: currentAccent.primary }]}>{currencySymbol}</Text>
+                      <TextInput
+                        ref={amountInputRef}
+                        style={styles.amountUnderlineInput}
+                        value={amount}
+                        onChangeText={setAmount}
+                        placeholder="0.00"
+                        placeholderTextColor={THEME.colors.textMuted}
+                        keyboardType="decimal-pad"
+                        returnKeyType="done"
+                        autoFocus={!isEditMode}
+                      />
+                    </View>
+                  </View>
+                </View>
+
+                {/* Conversational Natural-Language Sentence Dock */}
+                <View style={styles.sentenceDockContainer}>
+                  <View style={styles.sentenceDock}>
+                    <Text style={styles.sentenceText}>Paid by </Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        haptics.tap();
+                        setShowPayerModal(true);
+                      }}
+                      style={styles.sentenceTriggerPill}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.sentenceTriggerText}>{paidByText}</Text>
+                      <ChevronDown size={13} color={currentAccent.primary} />
+                    </TouchableOpacity>
+
+                    <Text style={styles.sentenceText}> and split </Text>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        haptics.tap();
+                        if (!numAmount || numAmount <= 0) {
+                          haptics.warning();
+                          Alert.alert('Amount Required', 'Please enter an expense amount greater than 0 before adjusting split options.');
+                          return;
+                        }
+                        setShowSplitModal(true);
+                      }}
+                      style={styles.sentenceTriggerPill}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.sentenceTriggerText}>{splitText}</Text>
+                      <ChevronDown size={13} color={currentAccent.primary} />
+                    </TouchableOpacity>
+                  </View>
+
+                  <Text style={styles.sentenceSubtext}>({summarySubtext})</Text>
+                </View>
+
+                {/* Member Participant Rings ("Split with") */}
+                <View style={styles.sectionContainer}>
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.sectionHeading}>Split with</Text>
+                    <Text style={styles.sectionCountText}>
+                      {selectedParticipants.length} of {participants.length} included
+                    </Text>
+                  </View>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.avatarRingsScroll}
+                    keyboardShouldPersistTaps="handled"
+                  >
+                    {participants.map((member) => (
+                      <TouchableOpacity
+                        key={member.id}
+                        style={[styles.memberRingCard, !member.selected && styles.memberRingInactive]}
+                        onPress={() => handleToggleParticipant(member.id)}
+                        activeOpacity={0.8}
+                      >
+                        <View
+                          style={[
+                            styles.avatarRingCircle,
+                            member.selected ? [styles.avatarRingActive, { borderColor: currentAccent.primary }] : styles.avatarRingMuted,
+                          ]}
+                        >
+                          <Image source={{ uri: member.avatarUrl }} style={styles.avatarImg} />
+                          {member.selected && (
+                            <View style={[styles.checkBadge, { backgroundColor: currentAccent.primary }]}>
+                              <Check size={9} color={THEME.colors.primaryForeground} strokeWidth={3} />
+                            </View>
+                          )}
+                        </View>
+                        <Text style={[styles.memberNameText, member.selected && [styles.memberNameActive, { color: currentAccent.primary }]]} numberOfLines={1}>
+                          {member.name.split(' ')[0]}
+                        </Text>
+                        {numAmount > 0 && member.selected && (
+                          <Text style={styles.memberShareText}>
+                            {currencySymbol}{(splitBreakdown[member.id] || 0).toFixed(2)}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
+              </KeyboardAwareScrollView>
+
+              {/* Keyboard-Anchored Accessory Toolbar (Date & Notes stay above keyboard always) */}
+              <View style={styles.anchoredToolbar}>
+                {/* Accessory Pills Row: Date & Add Note */}
+                <View style={styles.accessoryPillsRow}>
+                  <TouchableOpacity
+                    style={[styles.accessoryPill, showDateModal && styles.accessoryPillActive]}
+                    onPress={() => {
+                      haptics.tap();
+                      setShowDateModal(true);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Calendar size={13} color={THEME.colors.textSecondary} />
+                    <Text style={styles.accessoryPillText}>{dateDisplayLabel}</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.accessoryPill, (showNotesInput || notes) && styles.accessoryPillActive]}
+                    onPress={() => {
+                      haptics.tap();
+                      setShowNotesInput((prev) => !prev);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <FileText size={13} color={notes ? currentAccent.primary : THEME.colors.textSecondary} />
+                    <Text style={styles.accessoryPillText}>
+                      {notes ? (notes.length > 16 ? `${notes.slice(0, 16)}...` : notes) : 'Add note'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.accessoryPill,
+                      (receiptImageUrl || isUploadingReceipt) && styles.accessoryPillActive,
+                    ]}
+                    onPress={handleReceiptButtonPress}
+                    activeOpacity={0.7}
+                    disabled={isUploadingReceipt}
+                  >
+                    {isUploadingReceipt ? (
+                      <QuantumSpinner size={14} color={currentAccent.primary} />
+                    ) : (
+                      <Camera
+                        size={13}
+                        color={receiptImageUrl ? currentAccent.primary : THEME.colors.textSecondary}
+                      />
+                    )}
+                    <Text style={styles.accessoryPillText}>
+                      {isUploadingReceipt
+                        ? 'Uploading...'
+                        : receiptImageUrl
+                          ? 'Receipt attached'
+                          : 'Add receipt'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Attached Receipt Preview Strip */}
+                {receiptImageUrl && (
+                  <View style={styles.attachedReceiptBar}>
+                    <TouchableOpacity
+                      style={styles.attachedReceiptInfo}
+                      onPress={() => setShowReceiptViewer(true)}
+                      activeOpacity={0.8}
+                    >
+                      <Image source={{ uri: receiptImageUrl }} style={styles.attachedReceiptThumb} />
+                      <View style={{ flex: 1, marginLeft: 10 }}>
+                        <Text style={styles.attachedReceiptTitle}>Receipt attached</Text>
+                        <Text style={styles.attachedReceiptSub}>Tap to view fullscreen</Text>
+                      </View>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        haptics.tap();
+                        setReceiptImageUrl(null);
+                      }}
+                      style={styles.removeReceiptBtn}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <X size={15} color={THEME.colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* Expandable Inline Note Input (Docked Above Keyboard) */}
+                {showNotesInput && (
+                  <View style={styles.inlineNoteContainer}>
+                    <TextInput
+                      style={styles.inlineNoteInput}
+                      value={notes}
+                      onChangeText={setNotes}
+                      placeholder="Add extra details, bill numbers, or links..."
+                      placeholderTextColor={THEME.colors.textMuted}
+                      multiline
+                      autoFocus
+                    />
+                    <TouchableOpacity
+                      onPress={() => {
+                        haptics.tap();
+                        setShowNotesInput(false);
+                      }}
+                      style={styles.inlineNoteDoneBtn}
+                      activeOpacity={0.7}
+                    >
+                      <Check size={14} color={currentAccent.primary} strokeWidth={2.5} />
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+
+              {/* Floating Bottom Sticky Action Button */}
+              <KeyboardStickyBottomBar
+                insideKeyboardAvoidingView={false}
+                style={styles.bottomBar}
+                keyboardPaddingBottom={8}
+                idlePaddingBottom={8}
+              >
+                {isEditMode && !hasChanges && (
+                  <View style={styles.unchangedPillWrap}>
+                    <View style={styles.unchangedDot} />
+                    <Text style={styles.unchangedPillText}>Expense details unchanged</Text>
+                  </View>
+                )}
+
+                <PrimaryActionButton
+                  title={
+                    isEditMode
+                      ? !hasChanges
+                        ? 'No changes to save'
+                        : numAmount > 0
+                          ? `Save Changes (${currencySymbol}${numAmount.toLocaleString('en-IN')})`
+                          : 'Save Changes'
+                      : numAmount > 0
+                        ? `Record ${currencySymbol}${numAmount.toLocaleString('en-IN')} Expense`
+                        : 'Enter Amount to Save'
+                  }
+                  onPress={handleSave}
+                  disabled={!description.trim() || numAmount <= 0 || isSaving || (isEditMode && !hasChanges)}
+                  loading={isSaving}
+                  variant={isEditMode && !hasChanges ? 'unchanged' : 'primary'}
+                  accessibilityLabel="Record Expense"
+                />
+              </KeyboardStickyBottomBar>
+
+              {/* MODAL 1: PAYER SELECTOR */}
+              <PayerSelectModal
+                visible={showPayerModal}
+                onClose={() => setShowPayerModal(false)}
+                members={payerMembers}
+                currentUserId={currentUserId}
+                totalAmount={numAmount}
+                initialPayerType={payerType}
+                initialSinglePayerId={singlePayerId}
+                initialMultiPayers={multiPayers}
+                onConfirm={(result) => {
+                  setPayerType(result.payerType);
+                  setSinglePayerId(result.singlePayerId);
+                  setMultiPayers(result.multiPayers);
+                }}
+              />
+
+              {/* MODAL 2: SPLIT OPTIONS SELECTOR */}
+              <SplitOptionsModal
+                visible={showSplitModal}
+                onClose={() => setShowSplitModal(false)}
+                totalAmount={numAmount}
+                currentUserId={currentUserId}
+                payerId={payerType === 'single' ? singlePayerId : currentUserId}
+                initialSplitType={splitMode}
+                participants={participants}
+                onConfirm={(result) => {
+                  setSplitMode(result.splitType);
+                  setParticipants(result.participants);
+                }}
+              />
+
+              {/* MODAL 3: GROUP PICKER SHEET (WITH DEFAULT TOGGLE) */}
+              <BottomSheetModal
+                visible={showGroupModal}
+                onClose={() => setShowGroupModal(false)}
+                title="Choose Group"
+                subtitle="Select which group this expense will be added to"
+                maxHeight="82%"
+              >
+                {/* Set as Default Toggle Card */}
                 <TouchableOpacity
-                  style={styles.aiSuggestionChip}
+                  style={styles.defaultToggleCard}
                   onPress={() => {
                     haptics.tap();
-                    setCategory(predictedCategory.sub);
-                    setMasterCategory(predictedCategory.master);
-                    setUserOverriddenCategory(true);
+                    setIsDefaultGroupChecked((prev) => !prev);
                   }}
                   activeOpacity={0.8}
                 >
-                  <Sparkles size={11} color={THEME.colors.aiLight} />
-                  <Text style={styles.aiSuggestionText}>
-                    Category: <Text style={{ fontWeight: '700', color: THEME.colors.text }}>{predictedCategory.sub}</Text>
-                  </Text>
-                  <Text style={styles.aiApplyLabel}>Apply</Text>
-                </TouchableOpacity>
-              )}
-
-              {/* Amount Input with Currency Symbol and Underline */}
-              <View style={styles.amountUnderlineRow}>
-                <Text style={[styles.currencyPrefix, { color: currentAccent.primary }]}>{currencySymbol}</Text>
-                <TextInput
-                  ref={amountInputRef}
-                  style={styles.amountUnderlineInput}
-                  value={amount}
-                  onChangeText={setAmount}
-                  placeholder="0.00"
-                  placeholderTextColor={THEME.colors.textMuted}
-                  keyboardType="decimal-pad"
-                  returnKeyType="done"
-                  autoFocus
-                />
-              </View>
-            </View>
-          </View>
-
-          {/* Conversational Natural-Language Sentence Dock */}
-          <View style={styles.sentenceDockContainer}>
-            <View style={styles.sentenceDock}>
-              <Text style={styles.sentenceText}>Paid by </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  haptics.tap();
-                  setShowPayerModal(true);
-                }}
-                style={styles.sentenceTriggerPill}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.sentenceTriggerText}>{paidByText}</Text>
-                <ChevronDown size={13} color={currentAccent.primary} />
-              </TouchableOpacity>
-
-              <Text style={styles.sentenceText}> and split </Text>
-
-              <TouchableOpacity
-                onPress={() => {
-                  haptics.tap();
-                  setShowSplitModal(true);
-                }}
-                style={styles.sentenceTriggerPill}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.sentenceTriggerText}>{splitText}</Text>
-                <ChevronDown size={13} color={currentAccent.primary} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.sentenceSubtext}>({summarySubtext})</Text>
-          </View>
-
-          {/* Member Participant Rings ("Split with") */}
-          <View style={styles.sectionContainer}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionHeading}>Split with</Text>
-              <Text style={styles.sectionCountText}>
-                {selectedParticipants.length} of {participants.length} included
-              </Text>
-            </View>
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.avatarRingsScroll}>
-              {participants.map((member) => (
-                <TouchableOpacity
-                  key={member.id}
-                  style={[styles.memberRingCard, !member.selected && styles.memberRingInactive]}
-                  onPress={() => handleToggleParticipant(member.id)}
-                  activeOpacity={0.8}
-                >
-                  <View
-                    style={[
-                      styles.avatarRingCircle,
-                      member.selected ? [styles.avatarRingActive, { borderColor: currentAccent.primary }] : styles.avatarRingMuted,
-                    ]}
-                  >
-                    <Image source={{ uri: member.avatarUrl }} style={styles.avatarImg} />
-                    {member.selected && (
-                      <View style={[styles.checkBadge, { backgroundColor: currentAccent.primary }]}>
-                        <Check size={9} color={THEME.colors.primaryForeground} strokeWidth={3} />
-                      </View>
-                    )}
+                  <View style={[styles.defaultCheckbox, isDefaultGroupChecked && [styles.defaultCheckboxActive, { backgroundColor: currentAccent.primary, borderColor: currentAccent.primary }]]}>
+                    {isDefaultGroupChecked && <Check size={12} color={THEME.colors.primaryForeground} strokeWidth={3} />}
                   </View>
-                  <Text style={[styles.memberNameText, member.selected && [styles.memberNameActive, { color: currentAccent.primary }]]} numberOfLines={1}>
-                    {member.name.split(' ')[0]}
-                  </Text>
-                  {numAmount > 0 && member.selected && (
-                    <Text style={styles.memberShareText}>
-                      {currencySymbol}{(splitBreakdown[member.id] || 0).toFixed(2)}
-                    </Text>
-                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.defaultToggleTitle}>Set as default group</Text>
+                    <Text style={styles.defaultToggleSub}>Auto-select when adding from homescreen</Text>
+                  </View>
+                  <Star
+                    size={18}
+                    color={isDefaultGroupChecked ? currentAccent.primary : THEME.colors.textMuted}
+                    fill={isDefaultGroupChecked ? currentAccent.primary : 'transparent'}
+                  />
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        </ScrollView>
 
-        {/* Keyboard-Anchored Accessory Toolbar (Date & Notes stay above keyboard always) */}
-        <View style={styles.anchoredToolbar}>
-          {/* Accessory Pills Row: Date & Add Note */}
-          <View style={styles.accessoryPillsRow}>
-            <TouchableOpacity
-              style={[styles.accessoryPill, showDateModal && styles.accessoryPillActive]}
-              onPress={() => {
-                haptics.tap();
-                setShowDateModal(true);
-              }}
-              activeOpacity={0.7}
-            >
-              <Calendar size={13} color={THEME.colors.textSecondary} />
-              <Text style={styles.accessoryPillText}>{dateDisplayLabel}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.accessoryPill, (showNotesInput || notes) && styles.accessoryPillActive]}
-              onPress={() => {
-                haptics.tap();
-                setShowNotesInput((prev) => !prev);
-              }}
-              activeOpacity={0.7}
-            >
-              <FileText size={13} color={notes ? currentAccent.primary : THEME.colors.textSecondary} />
-              <Text style={styles.accessoryPillText}>
-                {notes ? (notes.length > 16 ? `${notes.slice(0, 16)}...` : notes) : 'Add note'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.accessoryPill,
-                (receiptImageUrl || isUploadingReceipt) && styles.accessoryPillActive,
-              ]}
-              onPress={handleReceiptButtonPress}
-              activeOpacity={0.7}
-              disabled={isUploadingReceipt}
-            >
-              {isUploadingReceipt ? (
-                <QuantumSpinner size={14} color={currentAccent.primary} />
-              ) : (
-                <Camera
-                  size={13}
-                  color={receiptImageUrl ? currentAccent.primary : THEME.colors.textSecondary}
-                />
-              )}
-              <Text style={styles.accessoryPillText}>
-                {isUploadingReceipt
-                  ? 'Uploading...'
-                  : receiptImageUrl
-                  ? 'Receipt attached'
-                  : 'Add receipt'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Attached Receipt Preview Strip */}
-          {receiptImageUrl && (
-            <View style={styles.attachedReceiptBar}>
-              <TouchableOpacity
-                style={styles.attachedReceiptInfo}
-                onPress={() => setShowReceiptViewer(true)}
-                activeOpacity={0.8}
-              >
-                <Image source={{ uri: receiptImageUrl }} style={styles.attachedReceiptThumb} />
-                <View style={{ flex: 1, marginLeft: 10 }}>
-                  <Text style={styles.attachedReceiptTitle}>Receipt attached</Text>
-                  <Text style={styles.attachedReceiptSub}>Tap to view fullscreen</Text>
+                <View style={styles.sheetSearchBox}>
+                  <Search size={15} color={THEME.colors.textMuted} />
+                  <TextInput
+                    style={styles.sheetSearchInput}
+                    placeholder="Search your groups..."
+                    placeholderTextColor={THEME.colors.textMuted}
+                    value={groupSearch}
+                    onChangeText={setGroupSearch}
+                  />
                 </View>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => {
-                  haptics.tap();
-                  setReceiptImageUrl(null);
-                }}
-                style={styles.removeReceiptBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={15} color={THEME.colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-          )}
 
-          {/* Expandable Inline Note Input (Docked Above Keyboard) */}
-          {showNotesInput && (
-            <View style={styles.inlineNoteContainer}>
-              <TextInput
-                style={styles.inlineNoteInput}
-                value={notes}
-                onChangeText={setNotes}
-                placeholder="Add extra details, bill numbers, or links..."
-                placeholderTextColor={THEME.colors.textMuted}
-                multiline
-                autoFocus
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  {groups
+                    .filter((g) => g.name.toLowerCase().includes(groupSearch.toLowerCase()))
+                    .map((grp) => {
+                      const isSelected = grp.id === selectedGroupId;
+                      const isDefault = grp.id === defaultGroupId;
+                      return (
+                        <TouchableOpacity
+                          key={grp.id}
+                          style={[styles.sheetGroupRow, isSelected && styles.sheetGroupRowActive]}
+                          onPress={() => handleSelectGroup(grp.id)}
+                          activeOpacity={0.7}
+                        >
+                          <View style={styles.groupAvatarWrap}>
+                            {grp.coverImageUrl ? (
+                              <Image source={{ uri: grp.coverImageUrl }} style={styles.groupAvatarImg} />
+                            ) : (
+                              <Text style={[styles.groupAvatarInitial, { color: currentAccent.primary }]}>{grp.name.charAt(0)}</Text>
+                            )}
+                          </View>
+                          <View style={styles.groupInfoCol}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <Text style={[styles.groupNameText, isSelected && [styles.groupNameTextActive, { color: currentAccent.primary }]]}>
+                                {grp.name}
+                              </Text>
+                              {isDefault && (
+                                <View style={styles.defaultBadge}>
+                                  <Star size={9} color={currentAccent.primary} fill={currentAccent.primary} />
+                                  <Text style={[styles.defaultBadgeText, { color: currentAccent.primary }]}>Default</Text>
+                                </View>
+                              )}
+                            </View>
+                            <Text style={styles.groupMetaText}>{grp.membersCount || 0} members</Text>
+                          </View>
+                          {isSelected && <Check size={18} color={currentAccent.primary} strokeWidth={2.5} />}
+                        </TouchableOpacity>
+                      );
+                    })}
+                </ScrollView>
+              </BottomSheetModal>
+
+              {/* MODAL 4: CATEGORY PICKER SHEET */}
+              <BottomSheetModal
+                visible={showCategoryModal}
+                onClose={() => setShowCategoryModal(false)}
+                title="Choose Category"
+                maxHeight="78%"
+              >
+                <View style={styles.sheetSearchBox}>
+                  <Search size={15} color={THEME.colors.textMuted} />
+                  <TextInput
+                    style={styles.sheetSearchInput}
+                    placeholder="Search categories..."
+                    placeholderTextColor={THEME.colors.textMuted}
+                    value={categorySearch}
+                    onChangeText={setCategorySearch}
+                  />
+                </View>
+
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  {Object.entries(categories)
+                    .filter(([master, masterCategoryData]) => {
+                      if (!categorySearch.trim()) return true;
+                      const q = categorySearch.toLowerCase().trim();
+                      if (master.toLowerCase().includes(q)) return true;
+                      const subNames = Object.keys(masterCategoryData.subCategories || {});
+                      return subNames.some((sub) => {
+                        const lowerSub = sub.toLowerCase();
+                        if (lowerSub.includes(q) || (lowerSub === 'other' && q.startsWith('other'))) return true;
+                        const kw = masterCategoryData.subCategories[sub]?.keywords || [];
+                        return kw.some((k) => k.toLowerCase().includes(q) || q.includes(k.toLowerCase()));
+                      });
+                    })
+                    .map(([master, masterCategoryData]) => {
+                      const q = categorySearch.toLowerCase().trim();
+                      const subNames = Object.keys(masterCategoryData.subCategories || {}).filter((sub) => {
+                        if (!q || master.toLowerCase().includes(q)) return true;
+                        const lowerSub = sub.toLowerCase();
+                        if (lowerSub.includes(q) || (lowerSub === 'other' && q.startsWith('other'))) return true;
+                        const kw = masterCategoryData.subCategories[sub]?.keywords || [];
+                        return kw.some((k) => k.toLowerCase().includes(q) || q.includes(k.toLowerCase()));
+                      });
+
+                      if (subNames.length === 0) return null;
+
+                      return (
+                        <View key={master} style={{ marginBottom: 16 }}>
+                          <View style={styles.categoryHeaderRow}>
+                            <CategoryIcon masterCategory={master} size={16} color={currentAccent.primary} />
+                            <Text style={styles.categoryGroupTitle}>{master}</Text>
+                          </View>
+                          <View style={styles.categoryPillsWrap}>
+                            {subNames.map((sub) => {
+                              const isSelected = category === sub;
+                              return (
+                                <TouchableOpacity
+                                  key={sub}
+                                  style={[styles.categoryChoicePill, isSelected && [styles.categoryChoiceActive, { borderColor: currentAccent.primary }]]}
+                                  onPress={() => {
+                                    haptics.tap();
+                                    setUserOverriddenCategory(true);
+                                    setCategory(sub);
+                                    setMasterCategory(master);
+                                    setShowCategoryModal(false);
+                                  }}
+                                >
+                                  <CategoryIcon
+                                    subCategory={sub}
+                                    masterCategory={master}
+                                    size={13}
+                                    color={isSelected ? currentAccent.primary : THEME.colors.textMuted}
+                                  />
+                                  <Text style={[styles.categoryChoiceText, isSelected && [styles.categoryChoiceTextActive, { color: currentAccent.primary }]]}>
+                                    {sub}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      );
+                    })}
+                </ScrollView>
+              </BottomSheetModal>
+
+              {/* MODAL 5: CALENDAR DATE PICKER SHEET */}
+              <DatePickerModal
+                visible={showDateModal}
+                onClose={() => setShowDateModal(false)}
+                selectedDate={expenseDate}
+                onSelectDate={(newDate) => {
+                  setExpenseDate(newDate);
+                }}
+                title="Expense Date"
               />
-              <TouchableOpacity
-                onPress={() => {
-                  haptics.tap();
-                  setShowNotesInput(false);
-                }}
-                style={styles.inlineNoteDoneBtn}
-                activeOpacity={0.7}
+
+              {/* Fullscreen Receipt Modal */}
+              <Modal
+                visible={showReceiptViewer}
+                animationType="fade"
+                transparent
+                onRequestClose={() => setShowReceiptViewer(false)}
               >
-                <Check size={14} color={currentAccent.primary} strokeWidth={2.5} />
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
+                <View style={styles.receiptViewerBackdrop}>
+                  <SafeAreaView style={styles.receiptViewerSafeArea}>
+                    <View style={styles.receiptViewerHeader}>
+                      <Text style={styles.receiptViewerTitle}>Attached Receipt</Text>
+                      <TouchableOpacity
+                        onPress={() => setShowReceiptViewer(false)}
+                        style={styles.modalCloseBtn}
+                      >
+                        <X size={22} color={THEME.colors.text} />
+                      </TouchableOpacity>
+                    </View>
 
-        {/* Floating Bottom Sticky Action Button */}
-        <KeyboardStickyBottomBar
-          insideKeyboardAvoidingView={true}
-          style={styles.bottomBar}
-          keyboardPaddingBottom={Platform.OS === 'ios' ? 12 : 14}
-          idlePaddingBottom={Platform.OS === 'ios' ? 14 : 12}
-        >
-          {isEditMode && !hasChanges && (
-            <View style={styles.unchangedPillWrap}>
-              <View style={styles.unchangedDot} />
-              <Text style={styles.unchangedPillText}>Expense details unchanged</Text>
-            </View>
-          )}
-
-          <PrimaryActionButton
-            title={
-              isEditMode
-                ? !hasChanges
-                  ? 'No changes to save'
-                  : numAmount > 0
-                  ? `Save Changes (${currencySymbol}${numAmount.toLocaleString('en-IN')})`
-                  : 'Save Changes'
-                : numAmount > 0
-                ? `Record ${currencySymbol}${numAmount.toLocaleString('en-IN')} Expense`
-                : 'Enter Amount to Save'
-            }
-            onPress={handleSave}
-            disabled={!description.trim() || numAmount <= 0 || isSaving || (isEditMode && !hasChanges)}
-            loading={isSaving}
-            variant={isEditMode && !hasChanges ? 'unchanged' : 'primary'}
-            accessibilityLabel="Record Expense"
-          />
-        </KeyboardStickyBottomBar>
-
-        {/* MODAL 1: PAYER SELECTOR */}
-        <PayerSelectModal
-          visible={showPayerModal}
-          onClose={() => setShowPayerModal(false)}
-          members={participants.map((p) => ({
-            id: p.id,
-            name: p.name,
-            avatarUrl: p.avatarUrl,
-          }))}
-          currentUserId={currentUserId}
-          totalAmount={numAmount}
-          initialPayerType={payerType}
-          initialSinglePayerId={singlePayerId}
-          initialMultiPayers={multiPayers}
-          onConfirm={(result) => {
-            setPayerType(result.payerType);
-            setSinglePayerId(result.singlePayerId);
-            setMultiPayers(result.multiPayers);
-          }}
-        />
-
-        {/* MODAL 2: SPLIT OPTIONS SELECTOR */}
-        <SplitOptionsModal
-          visible={showSplitModal}
-          onClose={() => setShowSplitModal(false)}
-          totalAmount={numAmount}
-          currentUserId={currentUserId}
-          payerId={payerType === 'single' ? singlePayerId : currentUserId}
-          initialSplitType={splitMode}
-          participants={participants}
-          onConfirm={(result) => {
-            setSplitMode(result.splitType);
-            setParticipants(result.participants);
-          }}
-        />
-
-        {/* MODAL 3: GROUP PICKER SHEET (WITH DEFAULT TOGGLE) */}
-        <BottomSheetModal
-          visible={showGroupModal}
-          onClose={() => setShowGroupModal(false)}
-          title="Choose Group"
-          subtitle="Select which group this expense will be added to"
-          maxHeight="82%"
-        >
-          {/* Set as Default Toggle Card */}
-          <TouchableOpacity
-            style={styles.defaultToggleCard}
-            onPress={() => {
-              haptics.tap();
-              setIsDefaultGroupChecked((prev) => !prev);
-            }}
-            activeOpacity={0.8}
-          >
-            <View style={[styles.defaultCheckbox, isDefaultGroupChecked && [styles.defaultCheckboxActive, { backgroundColor: currentAccent.primary, borderColor: currentAccent.primary }]]}>
-              {isDefaultGroupChecked && <Check size={12} color={THEME.colors.primaryForeground} strokeWidth={3} />}
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.defaultToggleTitle}>Set as default group</Text>
-              <Text style={styles.defaultToggleSub}>Auto-select when adding from homescreen</Text>
-            </View>
-            <Star
-              size={18}
-              color={isDefaultGroupChecked ? currentAccent.primary : THEME.colors.textMuted}
-              fill={isDefaultGroupChecked ? currentAccent.primary : 'transparent'}
-            />
-          </TouchableOpacity>
-
-          <View style={styles.sheetSearchBox}>
-            <Search size={15} color={THEME.colors.textMuted} />
-            <TextInput
-              style={styles.sheetSearchInput}
-              placeholder="Search your groups..."
-              placeholderTextColor={THEME.colors.textMuted}
-              value={groupSearch}
-              onChangeText={setGroupSearch}
-            />
-          </View>
-
-          <ScrollView showsVerticalScrollIndicator={false}>
-            {groups
-              .filter((g) => g.name.toLowerCase().includes(groupSearch.toLowerCase()))
-              .map((grp) => {
-                const isSelected = grp.id === selectedGroupId;
-                const isDefault = grp.id === defaultGroupId;
-                return (
-                  <TouchableOpacity
-                    key={grp.id}
-                    style={[styles.sheetGroupRow, isSelected && styles.sheetGroupRowActive]}
-                    onPress={() => handleSelectGroup(grp.id)}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.groupAvatarWrap}>
-                      {grp.coverImageUrl ? (
-                        <Image source={{ uri: grp.coverImageUrl }} style={styles.groupAvatarImg} />
-                      ) : (
-                        <Text style={[styles.groupAvatarInitial, { color: currentAccent.primary }]}>{grp.name.charAt(0)}</Text>
+                    <View style={styles.receiptImageContainer}>
+                      {receiptImageUrl && (
+                        <Image
+                          source={{ uri: receiptImageUrl }}
+                          style={styles.fullReceiptImage}
+                          resizeMode="contain"
+                        />
                       )}
                     </View>
-                    <View style={styles.groupInfoCol}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.groupNameText, isSelected && [styles.groupNameTextActive, { color: currentAccent.primary }]]}>
-                          {grp.name}
-                        </Text>
-                        {isDefault && (
-                          <View style={styles.defaultBadge}>
-                            <Star size={9} color={currentAccent.primary} fill={currentAccent.primary} />
-                            <Text style={[styles.defaultBadgeText, { color: currentAccent.primary }]}>Default</Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text style={styles.groupMetaText}>{grp.membersCount || 0} members</Text>
-                    </View>
-                    {isSelected && <Check size={18} color={currentAccent.primary} strokeWidth={2.5} />}
-                  </TouchableOpacity>
-                );
-              })}
-          </ScrollView>
-        </BottomSheetModal>
-
-        {/* MODAL 4: CATEGORY PICKER SHEET */}
-        <BottomSheetModal
-          visible={showCategoryModal}
-          onClose={() => setShowCategoryModal(false)}
-          title="Choose Category"
-          maxHeight="78%"
-        >
-          <View style={styles.sheetSearchBox}>
-            <Search size={15} color={THEME.colors.textMuted} />
-            <TextInput
-              style={styles.sheetSearchInput}
-              placeholder="Search categories..."
-              placeholderTextColor={THEME.colors.textMuted}
-              value={categorySearch}
-              onChangeText={setCategorySearch}
-            />
-          </View>
-
-          <ScrollView showsVerticalScrollIndicator={false}>
-            {Object.entries(categories)
-              .filter(([master, masterCategoryData]) => {
-                if (!categorySearch.trim()) return true;
-                const q = categorySearch.toLowerCase().trim();
-                if (master.toLowerCase().includes(q)) return true;
-                const subNames = Object.keys(masterCategoryData.subCategories || {});
-                return subNames.some((sub) => {
-                  const lowerSub = sub.toLowerCase();
-                  if (lowerSub.includes(q) || (lowerSub === 'other' && q.startsWith('other'))) return true;
-                  const kw = masterCategoryData.subCategories[sub]?.keywords || [];
-                  return kw.some((k) => k.toLowerCase().includes(q) || q.includes(k.toLowerCase()));
-                });
-              })
-              .map(([master, masterCategoryData]) => {
-                const q = categorySearch.toLowerCase().trim();
-                const subNames = Object.keys(masterCategoryData.subCategories || {}).filter((sub) => {
-                  if (!q || master.toLowerCase().includes(q)) return true;
-                  const lowerSub = sub.toLowerCase();
-                  if (lowerSub.includes(q) || (lowerSub === 'other' && q.startsWith('other'))) return true;
-                  const kw = masterCategoryData.subCategories[sub]?.keywords || [];
-                  return kw.some((k) => k.toLowerCase().includes(q) || q.includes(k.toLowerCase()));
-                });
-
-                if (subNames.length === 0) return null;
-
-                return (
-                  <View key={master} style={{ marginBottom: 16 }}>
-                    <View style={styles.categoryHeaderRow}>
-                      <CategoryIcon masterCategory={master} size={16} color={currentAccent.primary} />
-                      <Text style={styles.categoryGroupTitle}>{master}</Text>
-                    </View>
-                    <View style={styles.categoryPillsWrap}>
-                      {subNames.map((sub) => {
-                        const isSelected = category === sub;
-                        return (
-                          <TouchableOpacity
-                            key={sub}
-                            style={[styles.categoryChoicePill, isSelected && [styles.categoryChoiceActive, { borderColor: currentAccent.primary }]]}
-                            onPress={() => {
-                              haptics.tap();
-                              setUserOverriddenCategory(true);
-                              setCategory(sub);
-                              setMasterCategory(master);
-                              setShowCategoryModal(false);
-                            }}
-                          >
-                            <CategoryIcon
-                              subCategory={sub}
-                              masterCategory={master}
-                              size={13}
-                              color={isSelected ? currentAccent.primary : THEME.colors.textMuted}
-                            />
-                            <Text style={[styles.categoryChoiceText, isSelected && [styles.categoryChoiceTextActive, { color: currentAccent.primary }]]}>
-                              {sub}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </View>
-                );
-              })}
-          </ScrollView>
-        </BottomSheetModal>
-
-        {/* MODAL 5: CALENDAR DATE PICKER SHEET */}
-        <DatePickerModal
-          visible={showDateModal}
-          onClose={() => setShowDateModal(false)}
-          selectedDate={expenseDate}
-          onSelectDate={(newDate) => {
-            setExpenseDate(newDate);
-          }}
-          title="Expense Date"
-        />
-
-        {/* Fullscreen Receipt Modal */}
-        <Modal
-          visible={showReceiptViewer}
-          animationType="fade"
-          transparent
-          onRequestClose={() => setShowReceiptViewer(false)}
-        >
-          <View style={styles.receiptViewerBackdrop}>
-            <SafeAreaView style={styles.receiptViewerSafeArea}>
-              <View style={styles.receiptViewerHeader}>
-                <Text style={styles.receiptViewerTitle}>Attached Receipt</Text>
-                <TouchableOpacity
-                  onPress={() => setShowReceiptViewer(false)}
-                  style={styles.modalCloseBtn}
-                >
-                  <X size={22} color={THEME.colors.text} />
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.receiptImageContainer}>
-                {receiptImageUrl && (
-                  <Image
-                    source={{ uri: receiptImageUrl }}
-                    style={styles.fullReceiptImage}
-                    resizeMode="contain"
-                  />
-                )}
-              </View>
-            </SafeAreaView>
-          </View>
-        </Modal>
-            </KeyboardAvoidingView>
+                  </SafeAreaView>
+                </View>
+              </Modal>
+            </View>
           </Animated.View>
         </SafeAreaView>
       </Animated.View>

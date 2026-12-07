@@ -1,4 +1,4 @@
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
@@ -179,10 +179,11 @@ export default function NewGroupModal() {
         behavior="padding"
         keyboardVerticalOffset={0}
       >
-        <ScrollView
+        <KeyboardAwareScrollView
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 32 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          bottomOffset={30}
         >
           {errorMsg ? (
             <View style={styles.errorBanner}>
@@ -370,7 +371,7 @@ export default function NewGroupModal() {
               SplitIt AI will automatically track group spending pacing and calculate debt simplifications across all members.
             </Text>
           </View>
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

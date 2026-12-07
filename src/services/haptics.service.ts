@@ -30,6 +30,18 @@ function enabled(): boolean {
   return _enabled;
 }
 
+function safeImpact(style: ExpoHaptics.ImpactFeedbackStyle): void {
+  ExpoHaptics.impactAsync(style).catch(() => {});
+}
+
+function safeNotify(type: ExpoHaptics.NotificationFeedbackType): void {
+  ExpoHaptics.notificationAsync(type).catch(() => {});
+}
+
+function safeSelection(): void {
+  ExpoHaptics.selectionAsync().catch(() => {});
+}
+
 // ─── Semantic Vocabulary ─────────────────────────────────────────────────────
 
 /**
@@ -48,7 +60,7 @@ function tap(): void {
  */
 function chartScrub(): void {
   if (!enabled()) return;
-  ExpoHaptics.selectionAsync();
+  safeSelection();
 }
 
 /**
@@ -57,7 +69,7 @@ function chartScrub(): void {
  */
 function toggleSwitch(): void {
   if (!enabled()) return;
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Light);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Light);
 }
 
 /** Legacy alias for toggleSwitch */
@@ -71,7 +83,7 @@ function tick(): void {
  */
 function keyPress(): void {
   if (!enabled()) return;
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Light);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Light);
 }
 
 /**
@@ -89,9 +101,9 @@ function inputFocus(): void {
  */
 async function confirm(): Promise<void> {
   if (!enabled()) return;
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Medium);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Medium);
   await sleep(60);
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Light);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Light);
 }
 
 /**
@@ -101,9 +113,9 @@ async function confirm(): Promise<void> {
  */
 async function settleSuccess(): Promise<void> {
   if (!enabled()) return;
-  ExpoHaptics.notificationAsync(ExpoHaptics.NotificationFeedbackType.Success);
+  safeNotify(ExpoHaptics.NotificationFeedbackType.Success);
   await sleep(120);
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Light);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Light);
 }
 
 /**
@@ -113,11 +125,11 @@ async function settleSuccess(): Promise<void> {
  */
 async function groupCreated(): Promise<void> {
   if (!enabled()) return;
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Light);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Light);
   await sleep(80);
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Medium);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Medium);
   await sleep(80);
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Light);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Light);
 }
 
 /**
@@ -126,7 +138,7 @@ async function groupCreated(): Promise<void> {
  */
 function saveSuccess(): void {
   if (!enabled()) return;
-  ExpoHaptics.notificationAsync(ExpoHaptics.NotificationFeedbackType.Success);
+  safeNotify(ExpoHaptics.NotificationFeedbackType.Success);
 }
 
 /**
@@ -135,9 +147,9 @@ function saveSuccess(): void {
  */
 async function destructive(): Promise<void> {
   if (!enabled()) return;
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Heavy);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Heavy);
   await sleep(150);
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Medium);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Medium);
 }
 
 /**
@@ -146,7 +158,7 @@ async function destructive(): Promise<void> {
  */
 function error(): void {
   if (!enabled()) return;
-  ExpoHaptics.notificationAsync(ExpoHaptics.NotificationFeedbackType.Error);
+  safeNotify(ExpoHaptics.NotificationFeedbackType.Error);
 }
 
 /**
@@ -155,7 +167,7 @@ function error(): void {
  */
 function warning(): void {
   if (!enabled()) return;
-  ExpoHaptics.notificationAsync(ExpoHaptics.NotificationFeedbackType.Warning);
+  safeNotify(ExpoHaptics.NotificationFeedbackType.Warning);
 }
 
 /**
@@ -164,7 +176,7 @@ function warning(): void {
  */
 function networkDown(): void {
   if (!enabled()) return;
-  ExpoHaptics.notificationAsync(ExpoHaptics.NotificationFeedbackType.Warning);
+  safeNotify(ExpoHaptics.NotificationFeedbackType.Warning);
 }
 
 /**
@@ -173,9 +185,9 @@ function networkDown(): void {
  */
 async function networkUp(): Promise<void> {
   if (!enabled()) return;
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Light);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Light);
   await sleep(80);
-  ExpoHaptics.impactAsync(ExpoHaptics.ImpactFeedbackStyle.Light);
+  safeImpact(ExpoHaptics.ImpactFeedbackStyle.Light);
 }
 
 /**
@@ -184,7 +196,7 @@ async function networkUp(): Promise<void> {
  */
 function swipe(): void {
   if (!enabled()) return;
-  ExpoHaptics.selectionAsync();
+  safeSelection();
 }
 
 // ─── Public API ──────────────────────────────────────────────────────────────

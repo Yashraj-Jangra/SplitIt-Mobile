@@ -1,0 +1,154 @@
+import { safeValidDate } from './date-utils';
+
+export interface NormalizedDetailPayer {
+  userId: string;
+  name: string;
+  avatarUrl?: string;
+  amount: number;
+}
+
+export interface NormalizedDetailParticipant {
+  userId: string;
+  name: string;
+  avatarUrl?: string;
+  amountOwed: number;
+  isCurrentUser: boolean;
+  shares?: number;
+  percentage?: number;
+}
+
+export function resolveNormalizedPersonName(
+  rawObj: any,
+  userId: string,
+  currentUserId: string
+): string {
+  if (rawObj?.user?.firstName) {
+    return `${rawObj.user.firstName} ${rawObj.user.lastName || ''}`.trim();
+  }
+  const candidate = rawObj?.user?.name ?? rawObj?.name;
+  if (
+    typeof candidate === 'string' &&
+    candidate.trim() !== '' &&
+    candidate.trim().toLowerCase() !== 'undefined' &&
+    candidate.trim().toLowerCase() !== 'null'
+  ) {
+    return candidate.trim();
+  }
+  return userId && userId === currentUserId ? 'You' : 'Member';
+}
+
+export function normalizeDetailPayers(
+  rawPayers: any[] | undefined,
+  currentUserId: string
+): NormalizedDetailPayer[] {
+  if (!Array.isArray(rawPayers)) return [];
+  return rawPayers.map((p: any) => {
+    const uid = p?.user?.uid || p?.user?.id || p?.userId || p?.id || '';
+    const amount =
+      typeof p?.amount === 'number' && !isNaN(p.amount) ? p.amount : Number(p?.amount || 0);
+    return {
+      userId: uid,
+      name: resolveNormalizedPersonName(p, uid, currentUserId),
+      avatarUrl: p?.user?.avatarUrl || p?.avatarUrl,
+      amount,
+    };
+  });
+}
+
+export function normalizeDetailParticipants(
+  rawParticipants: any[] | undefined,
+  currentUserId: string
+): NormalizedDetailParticipant[] {
+  if (!Array.isArray(rawParticipants)) return [];
+  return rawParticipants.map((p: any) => {
+    const uid = p?.user?.uid || p?.user?.id || p?.userId || p?.id || '';
+    const amountOwed =
+      typeof p?.amountOwed === 'number' && !isNaN(p.amountOwed)
+        ? p.amountOwed
+        : Number(p?.amountOwed || 0);
+    const rawShares = p?.shares ?? p?.share;
+    const shares =
+      typeof rawShares === 'number' && !isNaN(rawShares)
+        ? rawShares
+        : rawShares !== undefined && rawShares !== null && !isNaN(Number(rawShares))
+        ? Number(rawShares)
+        : undefined;
+    const percentage =
+      typeof p?.percentage === 'number' && !isNaN(p.percentage)
+        ? p.percentage
+        : p?.percentage !== undefined && p?.percentage !== null && !isNaN(Number(p.percentage))
+        ? Number(p.percentage)
+        : undefined;
+
+    return {
+      userId: uid,
+      name: resolveNormalizedPersonName(p, uid, currentUserId),
+      avatarUrl: p?.user?.avatarUrl || p?.avatarUrl,
+      amountOwed,
+      isCurrentUser: Boolean(uid && uid === currentUserId),
+      ...(shares !== undefined ? { shares } : {}),
+      ...(percentage !== undefined ? { percentage } : {}),
+    };
+  });
+}
+
+export function buildSummaryExpenseDetail(params: {
+  id: string;
+  groupId: string;
+  groupName: string;
+  title: string;
+  amount: number;
+  currency?: string;
+  date: string;
+  rawDate?: string;
+  splitType?: string;
+  notes?: string;
+  receiptImageUrl?: string;
+  category: { master: string; sub: string };
+  paidById?: string;
+  paidByName?: string;
+  rawPayers?: any[];
+  rawParticipants?: any[];
+  currentUserId: string;
+  currencySymbol?: string;
+}) {
+  const payers = normalizeDetailPayers(params.rawPayers, params.currentUserId);
+  const participants = normalizeDetailParticipants(params.rawParticipants, params.currentUserId);
+  const resolvedPaidById = params.paidById || payers[0]?.userId || '';
+  const resolvedPaidByName = params.paidByName || payers[0]?.name || 'Member';
+  const validRawDate = safeValidDate(params.rawDate).toISOString();
+  const sym = params.currencySymbol || '₹';
+
+  return {
+    id: params.id,
+    groupId: params.groupId,
+    groupName: params.groupName,
+    title: params.title,
+    amount: params.amount,
+    currency: params.currency || 'INR',
+    date: params.date,
+    rawDate: validRawDate,
+    category: params.category,
+    splitType: params.splitType || 'equally',
+    notes: params.notes,
+    receiptImageUrl: params.receiptImageUrl,
+    paidById: resolvedPaidById,
+    paidByName: resolvedPaidByName,
+    payers,
+    participants,
+    creator: {
+      id: resolvedPaidById,
+      name: resolvedPaidByName,
+    },
+    logs: [
+      {
+        id: `log_init_${params.id}`,
+        type: 'expense_created',
+        actorName: resolvedPaidByName,
+        timestamp: params.date,
+        timeAgo: params.date,
+        description: `Created this expense for ${sym}${Number(params.amount || 0).toFixed(2)}`,
+      },
+    ],
+  };
+}

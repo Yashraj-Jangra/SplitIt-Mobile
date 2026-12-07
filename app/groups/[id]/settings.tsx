@@ -33,6 +33,7 @@ import { groupService, GroupDetailData, GroupMember, RegisteredUser } from '../.
 import { authService, AuthUser } from '../../../src/services/auth.service';
 import { settingsService, FALLBACK_GROUP_COVER_IMAGES } from '../../../src/services/settings.service';
 import { useAppTheme } from '../../../src/contexts/theme.context';
+import { useCurrency } from '../../../src/contexts/currency.context';
 import { haptics } from '../../../src/services/haptics.service';
 import { BottomSheetModal } from '../../../src/components/common/BottomSheetModal';
 import { SetBudgetModal } from '../../../src/components/groups/SetBudgetModal';
@@ -42,6 +43,7 @@ export default function GroupSettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { currentAccent } = useAppTheme();
+  const { currencySymbol } = useCurrency();
   const { id } = useLocalSearchParams<{ id: string }>();
   const targetId = Array.isArray(id) ? id[0] : (id || '1');
   const { handleBack } = useSafeBack({ fallbackRoute: `/groups/${targetId}` });
@@ -242,7 +244,7 @@ export default function GroupSettingsScreen() {
     if (Math.abs(member.netBalance || 0) >= 0.01) {
       Alert.alert(
         'Cannot Remove Member',
-        `All debts must be settled before removing ${member.name}. Member has an unsettled balance of ₹${Math.abs(member.netBalance).toLocaleString('en-IN')}.`
+        `All debts must be settled before removing ${member.name}. Member has an unsettled balance of ${currencySymbol}${Math.abs(member.netBalance).toLocaleString('en-IN')}.`
       );
       return;
     }
@@ -543,7 +545,7 @@ export default function GroupSettingsScreen() {
                 {group?.budget?.enabled && (
                   <View style={[styles.budgetPill, { backgroundColor: currentAccent.primaryMuted, borderColor: currentAccent.borderFocus }]}>
                     <Text style={[styles.budgetPillText, { color: currentAccent.primary }]}>
-                      ₹{Number(group.budget.monthlyLimit).toLocaleString('en-IN')}/mo
+                      {currencySymbol}{Number(group.budget.monthlyLimit).toLocaleString('en-IN')}/mo
                     </Text>
                   </View>
                 )}
@@ -552,7 +554,7 @@ export default function GroupSettingsScreen() {
 
             <Text style={styles.bodyDescription}>
               {group?.budget?.enabled
-                ? `Budget tracking is active with a monthly target of ₹${Number(
+                ? `Budget tracking is active with a monthly target of ${currencySymbol}${Number(
                     group.budget.monthlyLimit
                   ).toLocaleString('en-IN')}.`
                 : 'No budget target is currently active for this group.'}
@@ -650,9 +652,9 @@ export default function GroupSettingsScreen() {
                         ]}
                       >
                         {m.netBalance > 0.01
-                          ? `+₹${m.netBalance.toLocaleString('en-IN')}`
+                          ? `+${currencySymbol}${m.netBalance.toLocaleString('en-IN')}`
                           : m.netBalance < -0.01
-                          ? `-₹${Math.abs(m.netBalance).toLocaleString('en-IN')}`
+                          ? `-${currencySymbol}${Math.abs(m.netBalance).toLocaleString('en-IN')}`
                           : 'Settled'}
                       </Text>
                     </View>

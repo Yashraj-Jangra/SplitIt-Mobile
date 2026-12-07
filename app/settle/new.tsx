@@ -18,18 +18,20 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   X,
-  ArrowRight,
   ArrowLeftRight,
   Check,
-  Lock,
   QrCode,
   ShieldCheck,
   ChevronDown,
   Search,
   Star,
   User,
+  Calendar,
+  FileText,
 } from 'lucide-react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { DatePickerModal } from '../../src/components/common/DatePickerModal';
+import { ElongatedArrowRight } from '../../src/components/common/ElongatedArrowRight';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { THEME } from '../../src/constants/theme';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
 import { useAuth } from '../../src/contexts/auth.context';
@@ -47,6 +49,7 @@ import { haptics } from '../../src/services/haptics.service';
 import { PrimaryActionButton } from '@/components/common/PrimaryActionButton';
 import { BottomSheetModal } from '../../src/components/common/BottomSheetModal';
 import { useCurrency } from '../../src/contexts/currency.context';
+import { useAppTheme } from '../../src/contexts/theme.context';
 
 /**
  * Sanitizes settlement numeric input with strict max .2f limit.
@@ -95,11 +98,14 @@ export default function SettleUpModal() {
   const insets = useSafeAreaInsets();
   const { requireOnline } = useNetwork();
   const { user } = useAuth();
+  const { currentAccent } = useAppTheme();
   const { currencySymbol } = useCurrency();
   const currentUserId = user?.id || '';
   const currentUserName = user?.name || 'You';
 
   const params = useLocalSearchParams<{
+    settlementId?: string;
+    editId?: string;
     groupId?: string;
     debtorId?: string;
     debtorName?: string;
@@ -107,7 +113,12 @@ export default function SettleUpModal() {
     creditorName?: string;
     amount?: string;
     upiId?: string;
+    date?: string;
+    notes?: string;
   }>();
+
+  const settlementId = params.settlementId || params.editId;
+  const isEditMode = Boolean(settlementId);
 
   // 1. Group & Shared Default Group State
   const [groups, setGroups] = useState<GroupListItem[]>([]);
@@ -132,6 +143,29 @@ export default function SettleUpModal() {
 
   // 4. Pay via UPI Selection (By default UNSELECTED)
   const [payViaUpi, setPayViaUpi] = useState(false);
+
+  // 5. Date & Notes State (Parity with Expense & Web)
+  const [settlementDate, setSettlementDate] = useState<Date>(() => {
+    if (params.date) {
+      const parsed = new Date(params.date);
+      if (!isNaN(parsed.getTime())) return parsed;
+    }
+    return new Date();
+  });
+  const [showDateModal, setShowDateModal] = useState(false);
+  const [notes, setNotes] = useState(() => params.notes || '');
+  const [showNotesInput, setShowNotesInput] = useState(() => Boolean(params.notes));
+
+  // 6. Edit Mode State & Change Detection Snapshot
+  const [isLoadingExisting, setIsLoadingExisting] = useState<boolean>(isEditMode);
+  const [initialSnapshot, setInitialSnapshot] = useState<{
+    amount: string;
+    payerId: string;
+    receiverId: string;
+    date: string;
+    notes: string;
+    payViaUpi: boolean;
+  } | null>(null);
 
   // Load group members & party records for a specific group
   const loadGroupMembersAndParties = useCallback(
@@ -179,6 +213,75 @@ export default function SettleUpModal() {
     [currentUserId]
   );
 
+  // Edit Mode: fetch existing settlement details and prefill
+  useEffect(() => {
+    if (!isEditMode || !settlementId) return;
+    let active = true;
+
+    const fetchExisting = async () => {
+      try {
+        setIsLoadingExisting(true);
+        let detail = settlementService.getInMemorySettlementDetails(settlementId);
+        if (!detail) {
+          detail = await settlementService.getCachedSettlementDetails(settlementId);
+        }
+        if (!detail) {
+          detail = await settlementService.getSettlementDetails(settlementId, params.groupId);
+        }
+
+        if (detail && active) {
+          const amtStr = detail.amount ? sanitizeSettlementAmountInput(String(detail.amount)) : '';
+          setAmount(amtStr);
+          if (detail.groupId) {
+            setSelectedGroupId(detail.groupId);
+            await loadGroupMembersAndParties(detail.groupId);
+          }
+          if (detail.payer?.id) setPayerId(detail.payer.id);
+          if (detail.payee?.id) setReceiverId(detail.payee.id);
+
+          let parsedDate = new Date();
+          if (detail.rawDate || detail.date) {
+            const parsed = new Date(detail.rawDate || detail.date);
+            if (!isNaN(parsed.getTime())) {
+              parsedDate = parsed;
+              setSettlementDate(parsed);
+            }
+          }
+          if (detail.notes) {
+            setNotes(detail.notes);
+            setShowNotesInput(true);
+          }
+          const isUpi = (detail.method || '').toLowerCase() === 'upi';
+          setPayViaUpi(isUpi);
+
+          setInitialSnapshot({
+            amount: amtStr,
+            payerId: detail.payer?.id || '',
+            receiverId: detail.payee?.id || '',
+            date: parsedDate.toDateString(),
+            notes: detail.notes || '',
+            payViaUpi: isUpi,
+          });
+          if (active) setIsLoadingExisting(false);
+          if (active) setIsLoadingGroup(false);
+        }
+      } catch {
+        // Handled gracefully
+      } finally {
+        if (active) {
+          setIsLoadingExisting(false);
+          setIsLoadingGroup(false);
+        }
+      }
+    };
+
+    fetchExisting();
+
+    return () => {
+      active = false;
+    };
+  }, [isEditMode, settlementId, params.groupId, loadGroupMembersAndParties]);
+
   // Initialization: load all groups, check shared default group, and load active group
   useEffect(() => {
     let active = true;
@@ -196,6 +299,10 @@ export default function SettleUpModal() {
           }
         }
 
+        if (isEditMode) {
+          return;
+        }
+
         let targetGId = params.groupId;
         if (!targetGId && savedDefault && allGroups.some((g) => g.id === savedDefault)) {
           targetGId = savedDefault;
@@ -211,7 +318,7 @@ export default function SettleUpModal() {
       } catch {
         // Handled gracefully
       } finally {
-        if (active) setIsLoadingGroup(false);
+        if (!isEditMode && active) setIsLoadingGroup(false);
       }
     };
 
@@ -227,7 +334,7 @@ export default function SettleUpModal() {
       active = false;
       unsub();
     };
-  }, [params.groupId, loadGroupMembersAndParties]);
+  }, [isEditMode, params.groupId, loadGroupMembersAndParties]);
 
   // Handle switching group & syncing shared default group
   const handleSelectGroup = async (gId: string) => {
@@ -309,9 +416,9 @@ export default function SettleUpModal() {
 
   const hasUpiId = Boolean(receiverUpiId);
 
-  // Edge cases for QR and UPI
+  // Edge cases for QR and UPI (in edit mode, preserve existing UPI method unless receiver is invalid/missing)
   const isQrLocked = !receiverId || isReceiverViewer || !hasUpiId;
-  const isUpiLocked = !receiverId || isReceiverViewer || !hasUpiId;
+  const isUpiLocked = !receiverId || isReceiverViewer || (!isEditMode && !hasUpiId);
   const effectivePayViaUpi = payViaUpi && !isUpiLocked;
 
   // Amount parsing (Strict .2f numeric match)
@@ -324,6 +431,40 @@ export default function SettleUpModal() {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+
+  const dateDisplayLabel = useMemo(() => {
+    const today = new Date();
+    const isToday =
+      settlementDate.getDate() === today.getDate() &&
+      settlementDate.getMonth() === today.getMonth() &&
+      settlementDate.getFullYear() === today.getFullYear();
+    if (isToday) return 'Today';
+
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const isYesterday =
+      settlementDate.getDate() === yesterday.getDate() &&
+      settlementDate.getMonth() === yesterday.getMonth() &&
+      settlementDate.getFullYear() === yesterday.getFullYear();
+    if (isYesterday) return 'Yesterday';
+
+    return settlementDate.toLocaleDateString('en-IN', {
+      month: 'short',
+      day: 'numeric',
+    });
+  }, [settlementDate]);
+
+  const hasChanges = useMemo(() => {
+    if (!isEditMode) return true;
+    if (!initialSnapshot) return false;
+    if (amount.trim() !== initialSnapshot.amount.trim()) return true;
+    if (payerId !== initialSnapshot.payerId) return true;
+    if (receiverId !== initialSnapshot.receiverId) return true;
+    if (settlementDate.toDateString() !== initialSnapshot.date) return true;
+    if (notes.trim() !== initialSnapshot.notes.trim()) return true;
+    if (payViaUpi !== initialSnapshot.payViaUpi) return true;
+    return false;
+  }, [isEditMode, initialSnapshot, amount, payerId, receiverId, settlementDate, notes, payViaUpi]);
 
   // Double-arrow swap handler
   const handleSwapParties = () => {
@@ -391,7 +532,7 @@ export default function SettleUpModal() {
         payeeName: receiverDisplayName,
         upiId: receiverUpiId || '',
         amount: exactAmtStr,
-        notes: 'SplitIt settlement',
+        notes: notes.trim() || 'SplitIt settlement',
       },
     });
   };
@@ -441,7 +582,8 @@ export default function SettleUpModal() {
           payeeName: receiverDisplayName,
           amount: exactAmt,
           method,
-          notes: 'SplitIt settlement',
+          notes: notes.trim() || undefined,
+          date: settlementDate.toISOString(),
         });
 
         if (res.success) {
@@ -461,7 +603,7 @@ export default function SettleUpModal() {
         setIsSubmitting(false);
       }
     },
-    [targetGId, effectivePayerId, payerDisplayName, effectiveReceiverId, receiverDisplayName, router]
+    [targetGId, effectivePayerId, payerDisplayName, effectiveReceiverId, receiverDisplayName, notes, settlementDate, router]
   );
 
   // AppState Return Detection for Automated UPI Post-Confirmation
@@ -492,10 +634,10 @@ export default function SettleUpModal() {
     return () => {
       subscription.remove();
     };
-  }, [numAmount, receiverDisplayName, performRecordSettlement]);
+  }, [numAmount, receiverDisplayName, performRecordSettlement, currencySymbol]);
 
   const handleSubmit = async () => {
-    if (!requireOnline('record settlements')) return;
+    if (!requireOnline(isEditMode ? 'edit this settlement' : 'record settlements')) return;
     if (!isValidAmount) {
       haptics.error();
       Alert.alert('Invalid Amount', 'Please enter a settlement amount greater than 0.');
@@ -507,6 +649,34 @@ export default function SettleUpModal() {
       return;
     }
 
+    if (isEditMode && settlementId) {
+      setIsSubmitting(true);
+      try {
+        const res = await settlementService.updateSettlement(settlementId, {
+          groupId: targetGId,
+          amount: numAmount,
+          paidById: effectivePayerId,
+          paidToId: effectiveReceiverId,
+          method: effectivePayViaUpi ? 'upi' : 'cash',
+          notes: notes.trim() || undefined,
+          date: settlementDate.toISOString(),
+        });
+        if (res.success) {
+          haptics.settleSuccess();
+          router.back();
+        } else {
+          haptics.error();
+          Alert.alert('Error', res.error || 'Failed to update settlement.');
+        }
+      } catch (err: any) {
+        haptics.error();
+        Alert.alert('Error', err?.message || 'An unexpected error occurred.');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     if (effectivePayViaUpi && receiverUpiId) {
       haptics.confirm();
       isWaitingUpiReturn.current = true;
@@ -514,7 +684,7 @@ export default function SettleUpModal() {
         upiId: receiverUpiId,
         payeeName: receiverDisplayName,
         amount: numAmount,
-        notes: 'SplitIt settlement',
+        notes: notes.trim() || 'SplitIt settlement',
       });
 
       if (!launched) {
@@ -543,6 +713,34 @@ export default function SettleUpModal() {
     await performRecordSettlement(numAmount, 'cash');
   };
 
+  if (isEditMode && isLoadingExisting) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => {
+              haptics.tap();
+              router.back();
+            }}
+            style={styles.closeBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
+            <X size={20} color={THEME.colors.textSecondary} />
+          </TouchableOpacity>
+          <View style={styles.headerTitleWrap}>
+            <Text style={styles.headerTitle}>Edit Settlement</Text>
+          </View>
+          <View style={{ width: 36, height: 36 }} />
+        </View>
+        <View style={styles.loadingContainer}>
+          <QuantumSpinner size={32} color={currentAccent.primary} />
+          <Text style={styles.loadingText}>Loading settlement details...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       {/* ── Top Header ── */}
@@ -561,49 +759,50 @@ export default function SettleUpModal() {
 
         {/* Center Title + Group Switcher Badge (Website Parity & Shared Default Group) */}
         <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle}>Settle Up</Text>
+          <Text style={styles.headerTitle}>{isEditMode ? 'Edit Settlement' : 'Settle Up'}</Text>
           <TouchableOpacity
             onPress={() => {
+              if (isEditMode) {
+                haptics.warning();
+                Alert.alert('Group Locked', 'The group cannot be changed for an existing settlement.');
+                return;
+              }
               haptics.tap();
               setShowGroupModal(true);
             }}
             activeOpacity={0.7}
             style={styles.headerGroupBadge}
             accessibilityRole="button"
-            accessibilityLabel={`Current group: ${group?.name || 'Select group'}. Tap to switch.`}
+            accessibilityLabel={`Current group: ${group?.name || 'Select group'}.${isEditMode ? ' Group locked in edit mode.' : ' Tap to switch.'}`}
           >
             <Text style={styles.headerGroupText} numberOfLines={1}>
               in <Text style={styles.headerGroupNameHighlight}>{group?.name || 'Select group'}</Text>
             </Text>
-            <ChevronDown size={11} color={THEME.colors.primary} />
+            {!isEditMode && <ChevronDown size={11} color={THEME.colors.primary} />}
           </TouchableOpacity>
         </View>
 
-        {/* QR Code Trigger with Edge Cases Handling */}
+        {/* QR Code Trigger with Edge Cases Handling (Dimmed when VPA not available, no lock icon) */}
         <TouchableOpacity
           onPress={handleQrPress}
           style={[styles.headerActionBtn, isQrLocked && styles.headerActionBtnLocked]}
           accessibilityRole="button"
           accessibilityLabel={isQrLocked ? 'QR Code Unavailable' : 'Display QR Code'}
         >
-          {isQrLocked ? (
-            <Lock size={15} color={THEME.colors.textMuted} />
-          ) : (
-            <QrCode size={18} color={THEME.colors.primary} />
-          )}
+          <QrCode
+            size={18}
+            color={isQrLocked ? THEME.colors.textMuted : currentAccent.primary}
+          />
         </TouchableOpacity>
       </View>
 
-      <KeyboardAvoidingView
-        behavior="padding"
-        keyboardVerticalOffset={insets.top + (Platform.OS === 'ios' ? 8 : 12)}
-        style={styles.flexOne}
-      >
-        <ScrollView
+      <View style={styles.flexOne}>
+        <KeyboardAwareScrollView
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 160 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
+          bottomOffset={Platform.OS === 'ios' ? 80 : 90}
         >
           {isLoadingGroup && members.length === 0 ? (
             <View style={styles.loadingBox}>
@@ -665,7 +864,7 @@ export default function SettleUpModal() {
 
                 {/* Center Arrows: Main Arrow -> (Bigger, on top) & Double-Arrow Swap (Smaller, below) */}
                 <View style={styles.centerArrowsWrap}>
-                  <ArrowRight size={22} color={THEME.colors.primary} strokeWidth={2.4} />
+                  <ElongatedArrowRight width={40} height={18} color={currentAccent.primary} strokeWidth={2.4} />
 
                   <TouchableOpacity
                     style={styles.swapButtonSmall}
@@ -754,7 +953,69 @@ export default function SettleUpModal() {
                 </View>
               </View>
 
-              {/* ── 3. Dynamic Summary & Short Disclaimer ── */}
+              {/* ── 3. Date & Notes Accessory Pills Row + Expandable Note Input ── */}
+              <View style={styles.accessoryPillsRow}>
+                <TouchableOpacity
+                  style={[styles.accessoryPill, showDateModal && styles.accessoryPillActive]}
+                  onPress={() => {
+                    haptics.tap();
+                    setShowDateModal(true);
+                  }}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Settlement date, currently ${dateDisplayLabel}`}
+                >
+                  <Calendar size={13} color={THEME.colors.textSecondary} />
+                  <Text style={styles.accessoryPillText}>{dateDisplayLabel}</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.accessoryPill, (showNotesInput || Boolean(notes)) && styles.accessoryPillActive]}
+                  onPress={() => {
+                    haptics.tap();
+                    setShowNotesInput((prev) => !prev);
+                  }}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add note to settlement"
+                >
+                  <FileText size={13} color={notes ? currentAccent.primary : THEME.colors.textSecondary} />
+                  <Text style={styles.accessoryPillText}>
+                    {notes ? (notes.length > 16 ? `${notes.slice(0, 16)}...` : notes) : 'Add note'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Expandable Inline Note Input */}
+              {showNotesInput && (
+                <View style={styles.inlineNoteContainer}>
+                  <TextInput
+                    style={styles.inlineNoteInput}
+                    value={notes}
+                    onChangeText={setNotes}
+                    placeholder="Add settlement notes, reference, or details..."
+                    placeholderTextColor={THEME.colors.textMuted}
+                    maxLength={100}
+                    multiline
+                    autoFocus
+                    accessibilityLabel="Settlement notes input"
+                  />
+                  <TouchableOpacity
+                    onPress={() => {
+                      haptics.tap();
+                      setShowNotesInput(false);
+                    }}
+                    style={styles.inlineNoteDoneBtn}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Done editing note"
+                  >
+                    <Check size={14} color={currentAccent.primary} strokeWidth={2.5} />
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {/* ── 4. Dynamic Summary & Short Disclaimer ── */}
               <View style={styles.summaryContainer}>
                 {isValidParties ? (
                   <Text style={styles.summarySentence}>
@@ -778,15 +1039,22 @@ export default function SettleUpModal() {
               </View>
             </>
           )}
-        </ScrollView>
+        </KeyboardAwareScrollView>
 
-        {/* ── 4. Bottom Dock: UPI Checkbox + Single Main Button (Anchored above keyboard) ── */}
+        {/* ── 5. Bottom Dock: UPI Checkbox + Single Main Button (Anchored above keyboard) ── */}
         <KeyboardStickyBottomBar
-          insideKeyboardAvoidingView={true}
+          insideKeyboardAvoidingView={false}
           style={styles.bottomDock}
-          keyboardPaddingBottom={Platform.OS === 'ios' ? 12 : 14}
-          idlePaddingBottom={Platform.OS === 'ios' ? 16 : 14}
+          keyboardPaddingBottom={8}
+          idlePaddingBottom={8}
         >
+          {isEditMode && !hasChanges && (
+            <View style={styles.unchangedPillWrap}>
+              <View style={styles.unchangedDot} />
+              <Text style={styles.unchangedPillText}>Settlement details unchanged</Text>
+            </View>
+          )}
+
           {/* UPI App Checkbox Row */}
           <TouchableOpacity
             style={[
@@ -807,11 +1075,9 @@ export default function SettleUpModal() {
                   isUpiLocked && styles.checkboxBoxLocked,
                 ]}
               >
-                {effectivePayViaUpi ? (
+                {effectivePayViaUpi && (
                   <Check size={11} color={THEME.colors.primaryForeground} strokeWidth={3} />
-                ) : isUpiLocked ? (
-                  <Lock size={10} color={THEME.colors.textMuted} />
-                ) : null}
+                )}
               </View>
 
               <View style={styles.upiTextCol}>
@@ -855,7 +1121,13 @@ export default function SettleUpModal() {
           {/* The ONLY Main Button */}
           <PrimaryActionButton
             title={
-              numAmount <= 0
+              isEditMode
+                ? !hasChanges
+                  ? 'No changes to save'
+                  : numAmount > 0
+                  ? `Save Changes (${currencySymbol}${formattedAmount})`
+                  : 'Save Changes'
+                : numAmount <= 0
                 ? 'Enter Amount to Settle'
                 : !isValidParties
                 ? 'Select Members to Settle'
@@ -864,12 +1136,13 @@ export default function SettleUpModal() {
                 : 'Record Settlement'
             }
             onPress={handleSubmit}
-            disabled={!isValidSubmit || isSubmitting}
+            disabled={!isValidSubmit || isSubmitting || (isEditMode && !hasChanges)}
             loading={isSubmitting}
-            accessibilityLabel="Record Settlement"
+            variant={isEditMode && !hasChanges ? 'unchanged' : 'primary'}
+            accessibilityLabel={isEditMode ? 'Save Changes' : 'Record Settlement'}
           />
         </KeyboardStickyBottomBar>
-      </KeyboardAvoidingView>
+      </View>
 
       {/* ── 5. User Selection Modal (Shows ALL Members; Auto-Deselects Opposite Party If Same) ── */}
       <BottomSheetModal
@@ -1034,6 +1307,17 @@ export default function SettleUpModal() {
             })}
         </ScrollView>
       </BottomSheetModal>
+
+      {/* ── 7. Date Picker Modal ── */}
+      <DatePickerModal
+        visible={showDateModal}
+        onClose={() => setShowDateModal(false)}
+        selectedDate={settlementDate}
+        onSelectDate={(newDate) => {
+          setSettlementDate(newDate);
+        }}
+        title="Settlement Date"
+      />
     </SafeAreaView>
   );
 }
@@ -1045,6 +1329,12 @@ const styles = StyleSheet.create({
   },
   flexOne: {
     flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
   },
   header: {
     flexDirection: 'row',
@@ -1268,7 +1558,64 @@ const styles = StyleSheet.create({
     lineHeight: 44,
   },
 
-  /* 3. Summary & Disclaimer */
+  /* 3. Date & Note Accessory Pills */
+  accessoryPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 2,
+    marginBottom: 4,
+  },
+  accessoryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: THEME.radius.full,
+    backgroundColor: THEME.colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+  },
+  accessoryPillActive: {
+    borderColor: THEME.colors.primary,
+    backgroundColor: THEME.colors.surface,
+  },
+  accessoryPillText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: THEME.colors.textSecondary,
+  },
+  inlineNoteContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surfaceElevated,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    gap: 8,
+    marginTop: 4,
+  },
+  inlineNoteInput: {
+    flex: 1,
+    fontSize: 13,
+    color: THEME.colors.text,
+    paddingVertical: 4,
+    maxHeight: 60,
+  },
+  inlineNoteDoneBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: THEME.colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  /* 4. Dynamic Summary & Short Disclaimer */
   summaryContainer: {
     paddingHorizontal: 4,
     gap: 8,
@@ -1309,7 +1656,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  /* 4. Bottom Dock */
+  /* 5. Bottom Dock */
   bottomDock: {
     backgroundColor: 'rgba(19, 20, 23, 0.95)',
     borderTopWidth: 1,
@@ -1317,6 +1664,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingTop: 10,
     gap: 10,
+  },
+  unchangedPillWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
+  unchangedDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: THEME.colors.textMuted,
+  },
+  unchangedPillText: {
+    fontSize: 12,
+    color: THEME.colors.textMuted,
+    fontWeight: '500',
   },
   upiCheckboxRow: {
     flexDirection: 'row',

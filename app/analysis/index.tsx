@@ -28,6 +28,7 @@ import { expenseService, UserTransactionItem } from '../../src/services/expense.
 import { groupService, GroupListItem } from '../../src/services/group.service';
 import { useCurrency } from '../../src/contexts/currency.context';
 import { CategoryIcon, getCategoryColor } from '../../src/utils/category-icons';
+import { parseExpenseDisplayDate, getTimelineBucket } from '../../src/utils/date-utils';
 import { haptics } from '../../src/services/haptics.service';
 import { appEventEmitter } from '../../src/services/event-emitter';
 import {
@@ -147,10 +148,11 @@ export default function AnalysisScreen() {
   // Filter expenses strictly according to the date range
   const currentExpenses = useMemo(() => {
     if (!dateRange.from && !dateRange.to) return expenses;
+    const fallbackYear = (dateRange.to || dateRange.from)?.getFullYear();
 
     return expenses.filter((item) => {
-      const d = item.rawDate ? new Date(item.rawDate) : new Date(item.date);
-      if (isNaN(d.getTime())) return true;
+      const d = parseExpenseDisplayDate(item.rawDate, item.date, fallbackYear);
+      if (!d) return false;
 
       if (dateRange.from) {
         const fromMidnight = new Date(
@@ -189,10 +191,11 @@ export default function AnalysisScreen() {
     const duration = to.getTime() - from.getTime();
     const prevFrom = new Date(from.getTime() - duration - 1000);
     const prevTo = new Date(from.getTime() - 1);
+    const fallbackYear = prevTo.getFullYear();
 
     return expenses.filter((item) => {
-      const d = item.rawDate ? new Date(item.rawDate) : new Date(item.date);
-      if (isNaN(d.getTime())) return false;
+      const d = parseExpenseDisplayDate(item.rawDate, item.date, fallbackYear);
+      if (!d) return false;
       return d.getTime() >= prevFrom.getTime() && d.getTime() <= prevTo.getTime();
     });
   }, [expenses, dateRange]);
@@ -226,7 +229,7 @@ export default function AnalysisScreen() {
       daysInPeriod = 1;
     } else if (currentExpenses.length > 0) {
       const timestamps = currentExpenses
-        .map((e) => (e.rawDate ? new Date(e.rawDate).getTime() : new Date(e.date).getTime()))
+        .map((e) => parseExpenseDisplayDate(e.rawDate, e.date)?.getTime() ?? NaN)
         .filter((t) => !isNaN(t));
       if (timestamps.length > 0) {
         const minT = Math.min(...timestamps);
@@ -316,49 +319,24 @@ export default function AnalysisScreen() {
 
   // Timeline Data for SpendingTimelineChart
   const timelineData: TimelineDataPoint[] = useMemo(() => {
-    const timelineMap: Record<string, { amount: number; fullDate: string }> = {};
+    const timelineMap: Record<string, { amount: number; label: string; fullDate: string }> = {};
 
     currentExpenses.forEach((item) => {
-      const d = item.rawDate ? new Date(item.rawDate) : new Date(item.date);
-      if (isNaN(d.getTime())) return;
+      const d = parseExpenseDisplayDate(item.rawDate, item.date);
+      if (!d) return;
       const userShare = Math.abs(Number(item.yourShare ?? item.amount) || 0);
+      const bucket = getTimelineBucket(d, frequency, 'en-US');
 
-      let key = '';
-      let fullDateStr = d.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-
-      if (frequency === 'daily') {
-        key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-          d.getDate()
-        ).padStart(2, '0')}`;
-        fullDateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      } else if (frequency === 'weekly') {
-        const firstDayOfWeek = new Date(d);
-        firstDayOfWeek.setDate(d.getDate() - d.getDay());
-        key = `${firstDayOfWeek.getFullYear()}-W${Math.ceil(firstDayOfWeek.getDate() / 7)}`;
-        const weekLabel = firstDayOfWeek.toLocaleDateString('en-US', {
-          month: 'short',
-          day: 'numeric',
-        });
-        fullDateStr = `Week of ${weekLabel}`;
-      } else {
-        key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-        fullDateStr = d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+      if (!timelineMap[bucket.key]) {
+        timelineMap[bucket.key] = { amount: 0, label: bucket.label, fullDate: bucket.fullDate };
       }
-
-      if (!timelineMap[key]) {
-        timelineMap[key] = { amount: 0, fullDate: fullDateStr };
-      }
-      timelineMap[key].amount += userShare;
+      timelineMap[bucket.key].amount += userShare;
     });
 
     return Object.entries(timelineMap)
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([_, val]) => ({
-        label: val.fullDate,
+        label: val.label,
         amount: val.amount,
         fullDate: val.fullDate,
       }));

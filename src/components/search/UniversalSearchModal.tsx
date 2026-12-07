@@ -84,26 +84,50 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
   const [settlements, setSettlements] = useState<GroupSettlementItem[]>([]);
 
   useEffect(() => {
+    let focusTimer: ReturnType<typeof setTimeout> | null = null;
     if (visible) {
-      setGroups(groupService.getInMemoryGroups());
-      setExpenses(expenseService.getInMemoryUserExpenses());
+      const inMemGroups = groupService.getInMemoryGroups();
+      setGroups(inMemGroups);
+      if (inMemGroups.length === 0) {
+        groupService.getUserGroups({ skipBalances: true }).then(setGroups).catch(() => {});
+      }
+      const inMemExp = expenseService.getInMemoryUserExpenses();
+      setExpenses(inMemExp);
+      if (inMemExp.length === 0) {
+        expenseService.getUserExpenses(50).then(setExpenses).catch(() => {});
+      }
       settlementService.getUserSettlements().then(setSettlements).catch(() => {});
-      setTimeout(() => inputRef.current?.focus(), 150);
+      focusTimer = setTimeout(() => inputRef.current?.focus(), 150);
     } else {
       setQuery('');
       setSelectedCategory('all');
     }
+    return () => {
+      if (focusTimer) clearTimeout(focusTimer);
+    };
   }, [visible]);
 
-  // Aggregate mutual friends from groups
+  // Aggregate mutual friends from groups (preserving mutual circle ID for navigation)
   const friends = useMemo(() => {
-    const friendMap = new Map<string, { id: string; name: string; avatarUrl?: string; groups: string[] }>();
+    const friendMap = new Map<
+      string,
+      { id: string; name: string; avatarUrl?: string; groups: string[]; primaryGroupId?: string }
+    >();
     groups.forEach((g) => {
       (g.members || []).forEach((m) => {
         if (!friendMap.has(m.id)) {
-          friendMap.set(m.id, { id: m.id, name: m.name, avatarUrl: m.avatarUrl, groups: [g.name] });
+          friendMap.set(m.id, {
+            id: m.id,
+            name: m.name,
+            avatarUrl: m.avatarUrl,
+            groups: [g.name],
+            primaryGroupId: g.id,
+          });
         } else {
           const existing = friendMap.get(m.id)!;
+          if (!existing.primaryGroupId && g.id) {
+            existing.primaryGroupId = g.id;
+          }
           if (!existing.groups.includes(g.name)) {
             existing.groups.push(g.name);
           }
@@ -201,6 +225,7 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
             subtitle: f.groups.length > 0 ? `In ${f.groups.join(', ')}` : 'Mutual Circle Member',
             avatarUrl: f.avatarUrl,
             mutualGroups: f.groups,
+            groupId: f.primaryGroupId,
           });
         }
       });
@@ -266,6 +291,11 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
       router.push({
         pathname: '/settlements/[id]',
         params: { id: item.id, groupId: item.groupId },
+      });
+    } else if (item.type === 'friend' && item.groupId) {
+      router.push({
+        pathname: '/groups/[id]',
+        params: { id: item.groupId, tab: 'balances' },
       });
     }
   };
@@ -554,6 +584,7 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
                     <CircleResultRow
                       key={`g_${item.id}`}
                       item={item}
+                      formatCurrency={formatCurrency}
                       currentAccent={currentAccent}
                       onPress={() => handleSelectItem(item)}
                     />
@@ -626,6 +657,7 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
                     <CircleResultRow
                       key={`g_${item.id}`}
                       item={item}
+                      formatCurrency={formatCurrency}
                       currentAccent={currentAccent}
                       onPress={() => handleSelectItem(item)}
                     />
@@ -674,10 +706,12 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
 
 function CircleResultRow({
   item,
+  formatCurrency,
   currentAccent,
   onPress,
 }: {
   item: SearchResultItem;
+  formatCurrency: (v: number, opts?: any) => string;
   currentAccent: any;
   onPress: () => void;
 }) {
@@ -734,7 +768,9 @@ function CircleResultRow({
               { color: netBal > 0 ? THEME.colors.success : THEME.colors.negative },
             ]}
           >
-            {netBal > 0 ? `+₹${netBal.toLocaleString()}` : `-₹${Math.abs(netBal).toLocaleString()}`}
+            {netBal > 0
+              ? `+${formatCurrency(netBal, { decimals: 0 })}`
+              : `-${formatCurrency(Math.abs(netBal), { decimals: 0 })}`}
           </Text>
           <Text style={styles.groupBalanceLabel}>
             {netBal > 0 ? 'owed to you' : 'you owe'}

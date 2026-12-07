@@ -771,7 +771,7 @@ export default function HomeScreen() {
                 activeOpacity={0.7}
               >
                 <Text style={styles.seeAllText}>View all</Text>
-                <ChevronRight size={14} color={THEME.colors.primary} />
+                <ChevronRight size={14} color={THEME.colors.textMuted} />
               </TouchableOpacity>
             )}
           </View>
@@ -848,8 +848,8 @@ export default function HomeScreen() {
                   }}
                   activeOpacity={0.8}
                 >
-                  <Text style={[styles.viewAllActivityText, { color: currentAccent.primary }]}>View all activity</Text>
-                  <ChevronRight size={14} color={currentAccent.primary} />
+                  <Text style={styles.viewAllActivityText}>View all activity</Text>
+                  <ChevronRight size={13} color={THEME.colors.text} />
                 </TouchableOpacity>
               </>
             ) : loading ? (
@@ -1290,15 +1290,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    gap: 6,
+    paddingVertical: 10,
+    gap: 5,
     borderTopWidth: 1,
     borderTopColor: THEME.colors.hairline,
   },
   viewAllActivityText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: THEME.colors.primary,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: THEME.colors.text,
   },
   // Startup Guide Banner
   demoBanner: {

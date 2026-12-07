@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useRef, useEffect, useId } from 'react';
 import {
   View,
   Text,
@@ -49,7 +49,7 @@ function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
   return path;
 }
 
-export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = ({
+export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = React.memo(({
   data,
   frequency,
   onChangeFrequency,
@@ -59,9 +59,15 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = ({
 }) => {
   const { currentAccent } = useAppTheme();
   const { formatCurrency } = useCurrency();
+  const rawId = useId();
+  const gradientId = `spendingGradient_${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [chartWidth, setChartWidth] = useState<number>(340);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setSelectedIndex((prev) => (prev !== null && prev < data.length ? prev : null));
+  }, [data.length]);
 
   useEffect(() => {
     return () => {
@@ -76,14 +82,23 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = ({
     if (w > 0) setChartWidth(w);
   }, []);
 
+  const safeData = useMemo(
+    () =>
+      data.map((d) => ({
+        ...d,
+        amount: Number.isFinite(d.amount) ? Math.max(0, d.amount) : 0,
+      })),
+    [data]
+  );
+
   const totalSpend = useMemo(() => {
-    return data.reduce((sum, d) => sum + d.amount, 0);
-  }, [data]);
+    return safeData.reduce((sum, d) => sum + d.amount, 0);
+  }, [safeData]);
 
   const maxAmount = useMemo(() => {
-    const max = Math.max(...data.map((d) => d.amount), 0);
+    const max = safeData.reduce((acc, d) => (d.amount > acc ? d.amount : acc), 0);
     return max > 0 ? max : 1;
-  }, [data]);
+  }, [safeData]);
 
   // Chart bounds & padding
   const paddingLeft = 14;
@@ -95,17 +110,31 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = ({
 
   // Map data to SVG coordinates
   const coordinates = useMemo(() => {
-    if (data.length === 0) return [];
+    if (safeData.length === 0) return [];
 
-    const stepX = data.length > 1 ? plotWidth / (data.length - 1) : 0;
+    const stepX = safeData.length > 1 ? plotWidth / (safeData.length - 1) : 0;
 
-    return data.map((d, index) => {
-      const x = paddingLeft + (data.length === 1 ? plotWidth / 2 : index * stepX);
+    return safeData.map((d, index) => {
+      const x = paddingLeft + (safeData.length === 1 ? plotWidth / 2 : index * stepX);
       const normalizedY = d.amount / maxAmount;
       const y = paddingTop + plotHeight - normalizedY * plotHeight;
       return { x, y, data: d };
     });
-  }, [data, plotWidth, plotHeight, maxAmount, paddingLeft, paddingTop]);
+  }, [safeData, plotWidth, plotHeight, maxAmount, paddingLeft, paddingTop]);
+
+  const sampledXLabels = useMemo(() => {
+    const n = coordinates.length;
+    if (n === 0) return [];
+    if (n <= 5) return coordinates;
+    const indices = new Set<number>();
+    const maxTicks = 5;
+    for (let k = 0; k < maxTicks; k++) {
+      indices.add(Math.round((k * (n - 1)) / (maxTicks - 1)));
+    }
+    return Array.from(indices)
+      .sort((a, b) => a - b)
+      .map((idx) => coordinates[idx]);
+  }, [coordinates]);
 
   const strokePath = useMemo(() => {
     if (coordinates.length === 0) return '';
@@ -241,7 +270,7 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = ({
         ) : (
           <Svg width={chartWidth} height={height} pointerEvents="none">
             <Defs>
-              <LinearGradient id="spendingGradient" x1="0" y1="0" x2="0" y2="1">
+              <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor={currentAccent.primary} stopOpacity={0.35} />
                 <Stop offset="80%" stopColor={currentAccent.primary} stopOpacity={0.03} />
                 <Stop offset="100%" stopColor={currentAccent.primary} stopOpacity={0.0} />
@@ -274,7 +303,7 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = ({
             />
 
             {/* Gradient Fill under curve */}
-            {areaPath ? <Path d={areaPath} fill="url(#spendingGradient)" /> : null}
+            {areaPath ? <Path d={areaPath} fill={`url(#${gradientId})`} /> : null}
 
             {/* Main Bezier Stroke */}
             {strokePath ? (
@@ -314,25 +343,25 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = ({
         )}
 
         {/* X-Axis Date Labels Row */}
-        {coordinates.length > 0 && (
-          <View style={styles.xAxisRow} pointerEvents="none">
-            {coordinates
-              .filter((_, i) => {
-                if (coordinates.length <= 5) return true;
-                const step = Math.ceil(coordinates.length / 5);
-                return i % step === 0 || i === coordinates.length - 1;
-              })
-              .map((pt, i) => (
-                <Text key={i} style={styles.xAxisLabel} numberOfLines={1}>
-                  {pt.data.label}
-                </Text>
-              ))}
+        {sampledXLabels.length > 0 && (
+          <View
+            style={[
+              styles.xAxisRow,
+              sampledXLabels.length === 1 && styles.xAxisRowSingle,
+            ]}
+            pointerEvents="none"
+          >
+            {sampledXLabels.map((pt, i) => (
+              <Text key={`${pt.data.label}_${i}`} style={styles.xAxisLabel} numberOfLines={1}>
+                {pt.data.label}
+              </Text>
+            ))}
           </View>
         )}
       </View>
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {
@@ -404,6 +433,9 @@ const styles = StyleSheet.create({
     right: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  xAxisRowSingle: {
+    justifyContent: 'center',
   },
   xAxisLabel: {
     fontSize: 10,

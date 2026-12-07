@@ -3,6 +3,7 @@ import {
   StyleSheet,
   StyleProp,
   ViewStyle,
+  Platform,
 } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -19,7 +20,7 @@ export interface KeyboardStickyBottomBarProps {
    * If true, this component is nested inside a parent KeyboardAvoidingView.
    * It dynamically collapses bottom padding to eliminate the safe area gap.
    * If false, it manages its own upward translation at 60/120fps via Reanimated.
-   * Default: true.
+   * Default: false.
    */
   insideKeyboardAvoidingView?: boolean;
   /**
@@ -52,7 +53,7 @@ export interface KeyboardStickyBottomBarProps {
 export const KeyboardStickyBottomBar: React.FC<KeyboardStickyBottomBarProps> = ({
   children,
   style,
-  insideKeyboardAvoidingView = true,
+  insideKeyboardAvoidingView = false,
   keyboardPaddingBottom = 8,
   idlePaddingBottom = 8,
   bordered = false,
@@ -61,9 +62,14 @@ export const KeyboardStickyBottomBar: React.FC<KeyboardStickyBottomBarProps> = (
 }) => {
   const insets = useSafeAreaInsets();
   const { progress, height } = useReanimatedKeyboardAnimation();
+  const isAndroid = Platform.OS === 'android';
 
   const animatedStyle = useAnimatedStyle(() => {
-    const closedPadding = Math.max(insets.bottom, idlePaddingBottom);
+    // Clean, consistent bottom padding when keyboard is closed.
+    // Respects device safe area navigation bar / gesture bar without artificial bloat.
+    const closedPadding = insets.bottom > 0
+      ? Math.max(insets.bottom, idlePaddingBottom)
+      : Math.max(idlePaddingBottom, isAndroid ? 10 : 8);
 
     if (insideKeyboardAvoidingView) {
       const dynamicPadding = interpolate(
@@ -81,7 +87,7 @@ export const KeyboardStickyBottomBar: React.FC<KeyboardStickyBottomBarProps> = (
         transform: [{ translateY: height.value + offset }],
       };
     }
-  }, [insets.bottom, idlePaddingBottom, keyboardPaddingBottom, insideKeyboardAvoidingView]);
+  }, [insets.bottom, idlePaddingBottom, keyboardPaddingBottom, insideKeyboardAvoidingView, isAndroid]);
 
   return (
     <Animated.View
@@ -106,6 +112,8 @@ const styles = StyleSheet.create({
     width: '100%',
     paddingHorizontal: 16,
     paddingTop: 8,
+    zIndex: 10,
+    elevation: 8,
   },
   topBorder: {
     borderTopWidth: 1,

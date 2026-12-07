@@ -114,7 +114,13 @@ export function classifyExpense(
         const subCategory = masterCategory.subCategories[subCategoryName];
         const keywords = subCategory.keywords || [];
         for (const keyword of keywords) {
-          const keywordRegex = new RegExp(`\\b${keyword}\\b`, 'i');
+          if (typeof keyword !== 'string') continue;
+          const trimmed = keyword.trim();
+          if (!trimmed) continue;
+          const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const prefix = /^\w/.test(trimmed) ? '\\b' : '(?:^|\\s)';
+          const suffix = /\w$/.test(trimmed) ? '\\b' : '(?:$|\\s)';
+          const keywordRegex = new RegExp(`${prefix}${escaped}${suffix}`, 'i');
           if (keywordRegex.test(lowerCaseDescription)) {
             return { master: masterCategoryName, sub: subCategoryName };
           }

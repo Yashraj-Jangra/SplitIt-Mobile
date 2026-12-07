@@ -16,7 +16,8 @@ import { ArrowLeft, Trash2, ShieldAlert } from 'lucide-react-native';
 import { THEME } from '../../src/constants/theme';
 import { QuantumSpinner } from '../../src/components/brand/QuantumLogo';
 import { useAuth } from '../../src/contexts/auth.context';
-import { authService, API_BASE_URL } from '../../src/services/auth.service';
+import { authService } from '../../src/services/auth.service';
+import { getAuthenticatedHeaders, API_BASE_URL } from '../../src/services/api-headers';
 import { haptics } from '../../src/services/haptics.service';
 
 export default function DeleteAccountScreen() {
@@ -47,26 +48,38 @@ export default function DeleteAccountScreen() {
             setErrorMsg('');
             try {
               const token = await authService.getToken();
+              if (!token) {
+                haptics.error();
+                setErrorMsg('Session expired. Please sign in again to delete your account.');
+                return;
+              }
+
               const res = await fetch(`${API_BASE_URL}/api/user/delete-account`, {
                 method: 'DELETE',
-                headers: {
-                  Authorization: `Bearer ${token || ''}`,
-                  Cookie: `better-auth.session_token=${token || ''}`,
-                },
+                headers: getAuthenticatedHeaders(token),
               });
 
               if (res.ok) {
                 haptics.destructive();
                 await signOut();
                 router.replace('/(auth)/login');
-              } else {
-                setErrorMsg('Failed to delete account. Please try again.');
-                setIsDeleting(false);
+                return;
               }
+
+              const errData = await res.json().catch(() => ({}));
+              haptics.error();
+              setErrorMsg(
+                errData.error ||
+                  errData.message ||
+                  `Failed to delete account (HTTP ${res.status}). Please try again.`
+              );
             } catch {
-              // Fallback for simulation / offline
-              await signOut();
-              router.replace('/(auth)/login');
+              haptics.error();
+              setErrorMsg(
+                'Network error while deleting your account. Please check your connection and try again.'
+              );
+            } finally {
+              setIsDeleting(false);
             }
           },
         },
@@ -91,7 +104,7 @@ export default function DeleteAccountScreen() {
       </View>
 
       <KeyboardAvoidingView
-        behavior="padding"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
         style={{ flex: 1 }}
       >

@@ -6,14 +6,13 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
-  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { X, Copy, Check, ShieldCheck, ArrowRight, Smartphone } from 'lucide-react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { THEME } from '../../src/constants/theme';
-import { buildUpiUrl, copyToClipboard } from '../../src/utils/upi';
+import { buildUpiUrl, copyToClipboard, launchUpiPayment } from '../../src/utils/upi';
 import { settlementService } from '../../src/services/settlement.service';
 import { groupService } from '../../src/services/group.service';
 import { useAuth } from '../../src/contexts/auth.context';
@@ -83,22 +82,12 @@ export default function UpiQrModal() {
   const handleOpenUpiApp = async () => {
     if (!hasUpiId || !upiUrl) return;
     haptics.tap();
-    try {
-      const supported = await Linking.canOpenURL(upiUrl);
-      if (supported) {
-        await Linking.openURL(upiUrl);
-      } else {
-        await copyToClipboard(upiId);
-        Alert.alert(
-          'UPI App Not Detected',
-          `${payeeName}'s UPI ID (${upiId}) has been copied to your clipboard. Open Google Pay, PhonePe, or Paytm to complete the payment.`
-        );
-      }
-    } catch {
+    const opened = await launchUpiPayment({ upiId, payeeName, amount, notes });
+    if (!opened) {
       await copyToClipboard(upiId);
       Alert.alert(
-        'UPI Payment',
-        `${payeeName}'s UPI ID (${upiId}) has been copied to your clipboard.`
+        'UPI App Not Detected',
+        `${payeeName}'s UPI ID (${upiId}) has been copied to your clipboard. Open Google Pay, PhonePe, or Paytm to complete the payment.`
       );
     }
   };

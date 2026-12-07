@@ -39,17 +39,33 @@ export function useSafeBack(options: UseSafeBackOptions = {}) {
 
   const router = useRouter();
   const isBackingRef = useRef(false);
+  const backResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (backResetTimerRef.current) {
+        clearTimeout(backResetTimerRef.current);
+        backResetTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleBack = useCallback(() => {
     if (isBackingRef.current) return;
     isBackingRef.current = true;
-    setTimeout(() => {
+    if (backResetTimerRef.current) clearTimeout(backResetTimerRef.current);
+    backResetTimerRef.current = setTimeout(() => {
       isBackingRef.current = false;
+      backResetTimerRef.current = null;
     }, 500);
 
     if (onBeforeBack) {
       const shouldProceed = onBeforeBack();
       if (shouldProceed === false) {
+        if (backResetTimerRef.current) {
+          clearTimeout(backResetTimerRef.current);
+          backResetTimerRef.current = null;
+        }
         isBackingRef.current = false;
         return;
       }

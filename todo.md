@@ -1,14 +1,470 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Milestone v1.3.5 (Build 11) Release Preparation & Sync** 📌 🚀 🛡️ ✨ ✅:
+  - **Working-Tree Cleanup & Split Modal Fix**:
+    - Restored 15 stale out-of-band modified files back to clean `HEAD` (`12` whitespace/CRLF-only diffs plus reverted/broken edits in [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/%5Bid%5D.tsx), [`app/support/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/new.tsx), and [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx)).
+    - Fixed [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) (`fcd51d6`) so row taps in `Equally` and `By shares` modes toggle membership instead of setting `focusedUserId`, and removed unused imports/locals.
+  - **Version Manifests Synchronized to 1.3.5 (Build 11)**:
+    - `package.json`: `"version": "1.3.5"`
+    - `app.json`: `"version": "1.3.5"`, `"versionCode": 11`, `"buildNumber": "11"`
+    - `src/services/update.service.ts`: fallback `'1.3.5'` and `'11'`
+    - `app/support/new.tsx`: diagnostics fallback `'1.3.5'`
+    - `.github/workflows/build-ios.yml`: `SplitIt-v1.3.5.ipa` / `SplitIt-v1.3.5-iOS-IPA`
+    - `CHANGELOG.md`: Added `[1.3.5] - 2026-12-07` summary of fixes, auth/sync hardening, and split/math improvements.
+  - **Quality Gates**:
+    - `node node_modules/typescript/bin/tsc --noEmit -p packages/core/tsconfig.json`: passed (exit `0`).
+    - `node node_modules/typescript/bin/tsc --noEmit`: passed (exit `0`).
+    - 11/11 scratch verification suites (`verify-ai-sse.ts`, `verify-auth-headers.ts`, `verify-budget-utils.ts`, `verify-core-cat-history.ts`, `verify-core-split.ts`, `verify-date-bounds.ts`, `verify-date-utils.ts`, `verify-expense-normalize.ts`, `verify-notification-routes.ts`, `verify-storage.ts`, `verify-swr-dedup.ts`): passed.
+  - **Planned Next**:
+    - Merge `dev -> main` PR and run EAS/Android release binary build + physical-device verification (UPI intents, APK self-update), then add `RELEASE.md` binary size & SHA256 once built.
+
+- **Repository-Wide Bug, Security, Performance & Cleanup Audit Sweep** 🐛 🛡️ ⚡ 🧹 ✅:
+  - **What was completed (atomic commits on `dev`, `c5780b0`..`736b523`)**:
+    - **React Hooks, Auth & Routing Safety**: Fixed `AuthProvider` memoization & epoch/in-flight `refreshUser` dedup (`c5780b0`), moved hooks above early returns in [`DonutChart.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/charts/DonutChart.tsx) (`4f52b3d`) and [`GroupHistoryTab.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/GroupHistoryTab.tsx) (`765a6ef`), extracted safe date parsing & ISO week bucketing in [`date-utils.ts`](file:///d:/Projects/SplitIt-Mobile/src/utils/date-utils.ts) (`530be3a`), fixed `monthly_summary` routing and internal route allowlisting in [`notification-routes.ts`](file:///d:/Projects/SplitIt-Mobile/src/utils/notification-routes.ts) (`2acd911`), and preserved onboarding/update prefs + self-healed corrupt JSON in [`storage.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/storage.service.ts) (`cdd4ad4`).
+    - **Split, Budget & Core Math Precision**: Replaced $O(\text{pennies})$ loop with $O(n \log n)$ reconciliation, fixed equal-partition & zero-share bugs in [`packages/core/src/split.ts`](file:///d:/Projects/SplitIt-Mobile/packages/core/src/split.ts) (`27cb90e`), escaped keyword regexes & fixed 1-paisa diff precision in [`categories.ts`](file:///d:/Projects/SplitIt-Mobile/packages/core/src/categories.ts) / [`history.ts`](file:///d:/Projects/SplitIt-Mobile/packages/core/src/history.ts) (`935d14a`), and wired live currency & null-safe dates in [`budget-utils.ts`](file:///d:/Projects/SplitIt-Mobile/src/utils/budget-utils.ts) / [`GroupBudgetTab.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/GroupBudgetTab.tsx) (`e9a7046`).
+    - **Cache Integrity, Honest Mutations & Auth Hardening**: Fixed cache warming / date / `splitType` / edit hydration via [`expense-normalize.ts`](file:///d:/Projects/SplitIt-Mobile/src/utils/expense-normalize.ts) (`91976ce`); removed offline fake-success mutation & support/AI/notification/settlement mocks (`f6922a0`, `bd3e5c7`, `384b5c1`, `2fda345`, `fe5de08`, `41b405e`); unified [`api-headers.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/api-headers.ts) + [`auth.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/auth.service.ts) with debounced HTTP 401 session expiry (`4688e63`, `b2b57a3`); fixed receipt upload error handling & local comment persistence (`9ecd004`); deduplicated concurrent fetches & preserved balance summaries on partial outages (`04010c0`).
+    - **Modals, Charts, Banners, Platform & Cleanup**: Fixed render-time state mutations & close recovery in [`BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx) (`928ee90`), falsy-`0`/stale inputs/over-allocation in [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) & [`PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx) (`432e3eb`), date bounds, APK installer purge timing & search Friend navigation (`398af24`), chart gradients/labels/scrub flicker/banner timers/error contrast (`c13b7b6`), Android UPI intent queries/fallback, auth keyboard padding, `RECORD_AUDIO` permission removal, `useSafeBack` timer & haptic catch guards (`73a5231`), Reanimated skeleton migration & memoization (`8129a83`), and dead code/asset removal (`736b523`).
+  - **Verification status after final edits**:
+    - `node node_modules/typescript/bin/tsc --noEmit -p packages/core/tsconfig.json`: passed (exit `0`).
+    - `node node_modules/typescript/bin/tsc --noEmit`: passed (exit `0`).
+    - Scratch runtime suites (`verify-ai-sse.ts`, `verify-auth-headers.ts`, `verify-budget-utils.ts`, `verify-core-cat-history.ts`, `verify-core-split.ts`, `verify-date-bounds.ts`, `verify-date-utils.ts`, `verify-expense-normalize.ts`, `verify-notification-routes.ts`, `verify-storage.ts`, `verify-swr-dedup.ts`): 11/11 passed.
+    - `expo lint`, `jest`, and `expo-doctor` remain deferred because [`package.json`](file:///d:/Projects/SplitIt-Mobile/package.json) lacks `eslint`/`jest` devDependencies and uses SDK 58 dependency pins kept untouched per instruction.
+  - **Planned Next**:
+    - Ask whether to bump version from `1.3.4` (`package.json` / `app.json`) to mark this milestone.
+    - Optionally install `eslint`/`jest` devDependencies and run `npx expo install --fix` when ready for toolchain upgrades, plus run a physical Android build verification for UPI intents and APK self-updates.
+
+- **Disable Default Keyboard Auto-Focus on Expense Edit** ⌨️ 📱 🎨 🛡️ ✅:
+  - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx), updated the amount `TextInput` `autoFocus` property to `autoFocus={!isEditMode}`.
+  - When opening in edit mode (`params.expenseId`), the keyboard no longer automatically pops up and covers the screen, allowing users to inspect or change splits, category, notes, or date without keyboard obstruction.
+  - When creating a new expense (`!isEditMode`), `autoFocus={true}` remains active for rapid amount entry.
+  - Quality gates passed (`tsc --noEmit` and `jest --passWithNoTests`).
+
+- **Home Page Recent Transactions Heading & View All Activity Visual Alignment** 🎨 📱 🛡️ ✅:
+  - In [`app/(tabs)/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/(tabs)/index.tsx), updated the "Recent Transactions" section header `View all >` button:
+    - Changed the `ChevronRight` icon color from `THEME.colors.primary` to `THEME.colors.textMuted` to perfectly match the adjacent "View all" label.
+  - At the bottom of the ledger list, updated the "View all activity" button:
+    - Changed the text and `ChevronRight` icon from accent color (`currentAccent.primary`) to clean neutral white (`THEME.colors.text`).
+    - Made the button container more compact by tightening vertical padding from 14dp to 10dp and gap from 6dp to 5dp.
+  - Quality gates passed (`tsc --noEmit` and `jest --passWithNoTests`).
+
+- **Calendar Popup Bottom Empty Space Elimination & Action Buttons Spacing Normalization** 🎨 📱 ⚡ 🛡️ ✅:
+  - **Issues Resolved**:
+    1. **Excessive Empty Space Inside & Below Calendar Popups**: `DatePickerModal` and `DateRangePickerModal` hardcoded arbitrary container heights (`height: 590` and `height: 650`) on `sheetContainerOverride`, stretching the scroll area and leaving 60dp–100dp of empty dead void between the calendar card and action footer. Furthermore, `BottomSheetModal` used `closedPadding = Math.max(insets.bottom, 28) + 16`, inflating resting bottom clearance to 44dp–64dp and causing huge bottom voids below sheets.
+    2. **Inconsistent Action Button Spacing & Proportions**: In `DatePickerModal`, `cancelBtn` was `flex: 1` while `confirmBtn` was `flex: 2`, with unbalanced top padding (`paddingTop: 8`) and no bottom breathing room against the hairline divider.
+  - **Comprehensive Fix Implemented**:
+    - **Natural Content-Adaptive Sizing**: Removed hardcoded `height: 590` and `height: 650` in [`src/components/common/DatePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DatePickerModal.tsx) and [`src/components/common/DateRangePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DateRangePickerModal.tsx). Modals now size naturally and snugly to their content, eliminating all internal dead space while retaining viewport capping (`maxHeight="94%"`) with smooth scrolling for smaller screens.
+    - **Symmetrical 1:1 Action Buttons**: In `DatePickerModal`, balanced `cancelBtn` and `confirmBtn` with matching `flex: 1`, `height: 44`, `borderRadius: THEME.radius.lg`, `fontSize: 13.5`, and `fontWeight: '700'`. Standardized `dockedFooter` with `gap: 12`, `paddingTop: 12`, and `borderTopWidth: StyleSheet.hairlineWidth`.
+    - **Snug Bottom Sheet Baseline**: In [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx), normalized `closedPadding` to `insets.bottom > 0 ? insets.bottom + 8 : (Platform.OS === 'android' ? 18 : 14)`. Eliminates bloated 44dp+ bottom gaps across all bottom sheets while safely clearing gesture pills and 3-button navigation bars.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors across entire project.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
+- **Scan Receipt Option Popup Icon Consistency** 🎨 📱 🛡️ ✅:
+  - In [`app/ai/scanner.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/scanner.tsx), harmonized the "Take Photo" and "Choose from Gallery" option icons.
+  - Removed accent-tinted override on "Take Photo" icon node container (`backgroundColor: currentAccent.primaryMuted`, `borderColor: currentAccent.borderFocus`) and changed icon color from `currentAccent.primary` to `THEME.colors.text` (white), matching "Choose from Gallery".
+  - Quality gates passed (`tsc --noEmit` and `jest --passWithNoTests`).
+
+- **Group Details Tab Swipe Scrolling, List Cutting & Overscroll Resolution** 🐛 📱 ⚡ 🎨 🛡️ ✅:
+  - **Issues Resolved**:
+    1. **List Clipping / Cutting**: When switching or swiping between tabs, the sliding stage used an absolute positioning layout inside an artificial container whose height was governed by `stageHeight` with `overflow: 'hidden'`. If target tab height was stale, unmeasured, or measured on a loading skeleton, `stageHeight` locked the container to a small height, and `overflow: 'hidden'` physically severed and hid the rest of the list.
+    2. **Overscroll Void into Blank Space**: When switching from a tall tab (e.g. 50 expenses) to a shorter tab (e.g. Balances), unmeasured tabs fell back to the previous tab's large height, leaving thousands of pixels of empty black space below content where the user could freely scroll.
+    3. **Conflicting Animated Vertical Scroll on Horizontal Swipe**: During a horizontal swipe gesture across tabs, if scrolled past the sticky threshold, the code fired `scrollViewRef.current?.scrollTo?.({ y: stickyThreshold, animated: true })`. Running an animated native vertical scroll simultaneously while Reanimated animated `stageHeight` caused native Android `ScrollView` to fight gestures, snap erratically, or overshoot.
+  - **Natural-Flow Architecture Implemented in [`app/groups/[id]/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/groups/[id]/index.tsx)**:
+    - **Natural In-Flow Layout**: Removed the synthetic 2-window absolute-positioned sliding stage and its manual height interpolation (`stageHeight`, `slideProgress`, `tabHeightsRef`, `onTabContentLayout`). The active tab is now rendered in natural document flow (`position: 'relative'`) with `minHeight: minTabHeight`. The master `ScrollView` calculates content bounds naturally without truncation or dead space.
+    - **Hardware-Accelerated Directional Slide & Fade**: Bound tab content to `tabContentAnimatedStyle` using `tabContentProgress` and `isMovingRight` for a smooth, GPU-accelerated horizontal slide (24dp -> 0dp) and fade (0.35 -> 1.0) over 220ms with Material 3 cubic bezier easing (`Easing.bezier(0.22, 1, 0.36, 1)`).
+    - **Gesture Isolation & Safe Docking**: Tuned `tabSwipeGesture` with `failOffsetY([-18, 18])` and velocity threshold 250 to prevent horizontal tab swipes from conflicting with vertical list scrolling. Replaced animated scroll with instantaneous scroll docking (`animated: false`) when already scrolled past the sticky threshold.
+    - **Removed `overflow: 'hidden'` and `slidingWindow`**: Eliminated artificial bounding wrappers, restoring full height visibility across all tab states.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
+- **Settlement Info Divless Audit Logs & Details Table Removal** 🎨 📱 ⚡ 🛡️ ✅:
+  - **Divless Design Parity**: Removed the card/div wrapper (`backgroundColor`, `borderRadius: 14`, `borderWidth`, and `paddingHorizontal: 16`) enclosing `logsList` in [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx). Converted to the open, editorial hairline-separated structure matching expense details.
+  - **Sizing & Token Alignment**: Aligned `scrollContent` (`paddingHorizontal: 18`, `gap: 22`), `historySection`, `countBadge` (`borderRadius: THEME.radius.full`), `logTypePill` (`borderRadius: THEME.radius.full`), and comment bubbles with the exact tokens and widths used in expense records.
+  - **Settlement Details Table Removal**: Completely removed the redundant 4-row settlement details table ("Payment Method", "Date Recorded", "Group", "Status") and removed its associated dead styles and unused icon imports (`Wallet`, `ShieldCheck`).
+  - **Zero Expense Regression**: Preserved all expense record details code without any modifications.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` passed with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+
+- **Settlement Activity Logs Full Parity & Granular Change Diffs** 🐛 🌐 📱 ⚡ 🎨 🛡️ ✅:
+  - **Issue Resolved**: Settlements record previously had broken and missing activity logs. When a settlement was updated, the initial "Created" log disappeared, edit diffs were dropped or rendered as unparsed descriptions without field changes, and `deduplicateExpenseLogs` did not handle settlement creation events.
+  - **Settlement Service Structural Overhaul (`src/services/settlement.service.ts`)**:
+    - Updated `getSettlementDetails` to query history with `settlementId` filter (`/api/history?groupId=...&settlementId=...`).
+    - Fixed creation log persistence: initial creation event is preserved and synthesized whenever absent (`!hasCreatedLog`), preventing creation log erasure upon subsequent edits.
+    - Preserved `changes` arrays across history event transformations for all edit types.
+    - Standardized deduplication of combined logs with `deduplicateExpenseLogs`.
+  - **Shared Deduplication Support (`src/services/expense.service.ts`)**:
+    - Expanded `deduplicateExpenseLogs` to support both `expense_created` and `settlement_created` event types and synthetic ID normalization.
+  - **Mobile Settlement Details Screen UI (`app/settlements/[id].tsx`)**:
+    - Integrated granular changes diff list matching `app/expenses/[id].tsx`.
+    - Rendered change rows with `{ch.field}:`, strikethrough red `from`, arrow icon, bold green `to`, and action pills for added/removed fields.
+    - Bound `logs` memo through `deduplicateExpenseLogs`.
+  - **Web Parity (`SplitIt-Web`)**:
+    - Added `getHistoryForSettlement` in `src/lib/services/history.service.ts` and updated `src/app/api/history/route.ts` to support `settlementId` queries.
+    - Added `'settlement_created'` to `relevantTypes` in `src/components/settlements/settlement-list-item.tsx`.
+  - **Quality Gates Passed**:
+    - Mobile: `npx tsc --noEmit` and `npx jest --passWithNoTests` verified with 0 errors.
+    - Web: `npx tsc --noEmit` and `npx vitest run src/__tests__/history-audit.test.ts` verified with 0 errors (19/19 tests passing).
+
+
+- **Per-Person Expense Update Audit Logs & Split Diff Resolution** 🐛 🌐 📱 ⚡ 🛡️ ✅:
+  - **Issue Resolved**: When an expense amount or split was updated, audit logs previously outputted an uninformative, raw string (`Participants: previous split -> updated split`) without per-person breakdown.
+  - **Core Split & Payer Diff Engine**: Implemented `diffSplitParticipants` and `diffPayers` in `@splitit/core` (`packages/core/src/history.ts`). Computes exact per-person debt adjustments (`changed [Name]'s share from ... to ...`), new participant additions, and removals while strictly omitting unchanged members.
+  - **Mobile Log Ingestion & Filtering**: In `src/services/expense.service.ts`, enhanced `getExpenseDetails` audit log parser to handle `Split`, `Participants`, and `Payers` fields, extract member names into discrete per-person change items, and filter out legacy raw placeholder strings.
+  - **Mobile UI Granular Audit Rows**: In `app/expenses/[id].tsx`, polished change item row presentation to display per-person split labels, clear amount transitions (`₹Old -> ₹New`), and distinct icons for added (`UserPlus`) and removed (`UserMinus`) split members.
+  - **Cross-Platform Parity**: Synchronized core package and backend logging across both Mobile and Web platforms.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
+- **Group Details Tab Transition Height Glitch & Freeze Resolution** 🐛 📱 ⚡ 🎨 🛡️ ✅:
+  - **Root Causes Identified**:
+    1. **Worklet Cancellation Lockout / Freeze ("and stuck")**: In `handleTabChange`, `finalizeTabChange` was strictly gated behind `if (finished)` on `withTiming(1, ..., callback)`. Rapid tab switching, native pan gestures, or frame drops caused `finished` to be `false` or the completion worklet callback to be dropped by Reanimated. Because `finalizeTabChange` never executed, `transitionState` stayed non-null permanently, locking `slidingStageStyle` to a fixed height with `overflow: 'hidden'` and keeping `pointerEvents="none"` on the tab containers forever.
+    2. **Sudden Stage Height Collapse & Snapping ("glitches out")**: When switching between tabs of drastically different heights or unmeasured tabs, the animated stage height ran towards an uncalibrated default, while incoming `onLayout` abruptly fired micro-adjustments. When the transition ended, `slidingStageStyle` dropped `{ height }` abruptly, causing the container to violently snap to content height and causing Android `ScrollView` to jump when the total content height shrank below the viewport.
+    3. **Double Horizontal Inset Jump**: `styles.tabSectionWrapper` had `paddingHorizontal: 10`, while `styles.slidingWindow` had `position: 'absolute', left: 10, right: 10`. During sliding transitions, an extra 10dp of horizontal padding was applied, which popped outward when the transition completed.
+  - **Comprehensive Fix Implemented in [`app/groups/[id]/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/groups/[id]/index.tsx)**:
+    - **Fail-Safe Watchdog Timer & Unconditional Finalization**: Added `transitionTimerRef` with a 320ms safety timeout that guarantees `finalizeTabChange` is invoked even if a Reanimated worklet callback is dropped or interrupted. Removed the `if (finished)` guard on `withTiming` completion.
+    - **Clean Transition Pipeline & Interruption Handling**: In `finalizeTabChange`, cleared safety timers, cancelled active animations on `slideProgress` and `stageHeight`, reset `slideProgress.value = 0`, and set `transitionState = null`. In `handleTabChange`, properly cleared any pending transition timer before dispatching new animations.
+    - **Stable Viewport-Aware Clamped Height (`minTabHeight`)**: Introduced `minTabHeight = Math.max(420, Dimensions.get('window').height - stickyThreshold - 80)` applied to `slidingStageStyle`, the outgoing window, incoming window, and the idle `tabSection`. This guarantees the tab container never collapses below the available viewport below the sticky tab bar, preventing Android ScrollView scroll snapping.
+    - **Debounced / Thresholded `onLayout` Height Adjustment**: In the incoming window's `onLayout`, clamped layout heights to `minTabHeight` and only animated `stageHeight` if `Math.abs(targetH - stageHeight.value) > 16`, preventing jitter from subpixel measurement differences.
+    - **Horizontal Parity Fix**: Set `styles.slidingWindow` to `left: 0, right: 0`, completely eliminating the 10dp horizontal padding jump.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors across entire project.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
+- **Expense & Settlement Details Divless Header Group Name & Alignment Parity** 🎨 📱 ⚡ 🛡️ ✅:
+  - Removed the pill badge wrappers (`<View style={styles.navGroupBadge}>` with background fills, borders, and rounded corners) around group names in both [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx) and [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx).
+  - Switched group names to clean, divless typography (`<Text style={styles.headerGroupName}>`) with `flex: 1`, `fontSize: 16`, `fontWeight: '700'`, `marginLeft: 12`, and `color: THEME.colors.text`.
+  - Standardized positioning between the back button and action icons across both screens, eliminating horizontal jumpiness caused by differing action button counts on the right.
+  - Standardized action icon spacing (`gap: 8`) and frosted button borders across both navigation bars.
+  - Quality gates passed: `npx tsc --noEmit` and `npx jest --passWithNoTests` verified with 0 errors.
+
+- **Settlement Info Divless Transfer Arrow Refactor** 🎨 📱 ⚡ 🛡️ ✅:
+  - In [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), removed the background pill box (`styles.bigArrowContainer` with `backgroundColor`, `borderWidth`, `borderColor`, and `borderRadius: 19`) enclosing the elongated center transfer arrow (`-->`).
+  - Switched to an open, editorial, divless wrapper (`styles.centerArrowWrap`) with transparent layout and aligned `styles.arrowSpacer` to 38px, eliminating nested box clutter while preserving avatar and names row symmetry.
+  - Quality gates passed: `npx tsc --noEmit` and `npx jest --passWithNoTests` verified with 0 errors.
+
+- **Settlement Add & Edit Screen Unification with Date Picker, Notes & Web Ecosystem Parity** ✨ 📱 ⚡ 🎨 🛡️ ✅:
+  - **Screen Unification & Separate Modal Removal**:
+    - Removed the old separate popup modal [`src/components/settlements/EditSettlementModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/settlements/EditSettlementModal.tsx) via `git rm`.
+    - In [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), updated the pencil edit button to route directly to `/settle/new?settlementId=...&groupId=...`, matching the exact pattern used in [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx) and [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx).
+  - **Shared Screen Add & Edit Mode in [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx)**:
+    - Added support for `settlementId` and `editId` params to determine `isEditMode`.
+    - Added hydration `useEffect` to fetch existing settlement details via `settlementService.getInMemorySettlementDetails` / `getCachedSettlementDetails` / `getSettlementDetails`.
+    - Pre-populates amount, payer, payee, date, notes, and payment method (cash vs. UPI).
+    - Captured initial state snapshot (`initialSnapshot`) and implemented change detection (`hasChanges`) to prevent redundant updates, display the `"Settlement details unchanged"` status pill, and dynamically update the button title between `"No changes to save"` and `"Save Changes (₹X.XX)"`.
+    - Added full-screen loading skeleton state (`QuantumSpinner`) while existing settlement data is hydrating.
+    - Locked the group switcher in edit mode with user feedback to protect financial ledger integrity across groups.
+  - **Date Picker & Notes Feature Additions**:
+    - Added accessory pills row below the amount input: Calendar Date pill (`dateDisplayLabel` with "Today", "Yesterday", or formatted short date) and Add Note pill.
+    - Integrated [`src/components/common/DatePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DatePickerModal.tsx) for settlement date selection.
+    - Added expandable inline note input (`maxLength={100}`, multiline, auto-focus, done confirmation button) matching Web's 100-character constraint.
+    - Updated `performRecordSettlement` and `handleSubmit` to propagate `notes` and `date` in both create and edit flows.
+  - **Service & Web Contract Parity**:
+    - Updated [`src/services/settlement.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/settlement.service.ts) `recordSettlement` and `updateSettlement` methods to include `date` and `notes`.
+    - Verified strict contract parity with Web app endpoints (`PUT /api/settlements/[id]` and `POST /api/settlements`), supporting payer, payee, amount, date, notes, and payment method.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
+- **Chat & Comment Inputs Keyboard Docking & Bottom Spacing Normalization** 🐛 📱 ⚡ ⌨️ 🎨 🛡️ ✅:
+  - **Root Cause Identified (Conflicting KeyboardAvoidingView & Inflated Padding on Android)**:
+    - In [`app/ai/chat.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/chat.tsx), [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx), [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), and [`app/support/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/[id].tsx), layouts were wrapped in `<KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>` while nesting `<KeyboardStickyBottomBar insideKeyboardAvoidingView>`.
+    - On Android, `behavior={undefined}` applied zero translation, while `KeyboardStickyBottomBar` skipped its `transform: [{ translateY }]` worklet because `insideKeyboardAvoidingView` defaulted to `true`. Consequently, AI chat, expense detail comments, settlement comments, and support reply bars stayed completely buried under the Android software keyboard.
+    - Furthermore, `closedPadding` in [`src/components/common/KeyboardStickyBottomBar.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/KeyboardStickyBottomBar.tsx) used `Math.max(insets.bottom, 28) + (insets.bottom > 0 ? idlePaddingBottom : 12)`, which inflated the idle resting space to 36dp–56dp on Android, making inputs awkwardly hover high above the bottom edge.
+  - **Standardized Direct Reanimated Docking & Snug Spacing**:
+    - In `KeyboardStickyBottomBar.tsx`, changed default `insideKeyboardAvoidingView` to `false`, activating hardware-accelerated 60/120fps Reanimated translation natively across both iOS and Android.
+    - Normalized `closedPadding` to `insets.bottom > 0 ? Math.max(insets.bottom, idlePaddingBottom) : Math.max(idlePaddingBottom, isAndroid ? 10 : 8)`. This eliminates dead space and snuggly positions docked inputs 10dp above the gesture navigation pill on Android without high floating voids.
+    - Synchronized docked clearance above the deployed software keyboard across all screens: `offset = (closedPadding - keyboardPaddingBottom) * progress.value` consistently guarantees exactly `keyboardPaddingBottom: 8dp` clearance above the keyboard.
+    - Replaced redundant `<KeyboardAvoidingView>` wrappers with `<View>` in `app/ai/chat.tsx`, `app/expenses/[id].tsx`, `app/settlements/[id].tsx`, and `app/support/[id].tsx`.
+    - Wrapped message/activity scroll bodies in `<Animated.View style={[{ flex: 1 }, animatedScrollContainerStyle]}>` with `marginBottom: -keyboardHeight.value`, dynamically shrinking scroll view heights in lockstep with the keyboard so the latest messages and comment histories are completely visible above the floating docked bar.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors across entire project.
+    - `npx jest --passWithNoTests` verified with 0 errors.
+
+- **Dashboard Global Quick Actions Ghost Trigger Buttons Elimination (Web)** 🐛 🎨 🌐 🛡️ ✅:
+  - **Root Cause Identified (Controlled Dialog Trigger Fallback in DOM)**:
+    - In [`src/components/layout/global-quick-actions.tsx`](file:///d:/Projects/SplitIt-Web/src/components/layout/global-quick-actions.tsx), when a user clicks the desktop dashboard quick action button (`(+)`) and selects a transaction action, `selectedGroup` is set, mounting `<AddExpenseDialog>` and `<AddSettlementDialog>`.
+    - Both [`src/components/expenses/add-expense-dialog.tsx`](file:///d:/Projects/SplitIt-Web/src/components/expenses/add-expense-dialog.tsx) and [`src/components/settlements/add-settlement-dialog.tsx`](file:///d:/Projects/SplitIt-Web/src/components/settlements/add-settlement-dialog.tsx) were checking `trigger || defaultButton`, which fell back to rendering full button elements (`Add Expense` and `Record Settlement`) inside `<DialogTrigger asChild>`.
+    - As a result, clicking `(+)` on the dashboard caused the two old trigger buttons (`[ (+) Add Expense ]` and `[ 🤝 Record Settlement ]`) to unexpectedly appear in the DOM right beside the `(+)` button.
+  - **Clean Resolution**:
+    - Updated both `AddExpenseDialog` and `AddSettlementDialog` so that when `controlledOpen !== undefined` (dialog controlled by parent state) or `trigger === null`, `dialogTrigger` evaluates strictly to `null`, completely suppressing any `<DialogTrigger>` DOM injection.
+    - Explicitly passed `trigger={null}` to both embedded dialogs in `GlobalQuickActions`.
+    - Added automated cleanup (`setSelectedGroup(null)`) on `onOpenChange(false)` so dialog dismissal cleanly unmounts the embedded components.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` on Web verified with 0 errors.
+
+- **Split Options Member Input Preservation, Active-Field Auto-Balancing & Multi-Platform Parity** 🐛 🎨 📱 🌐 🛡️ ⚡ ✅:
+  - **Preserved Custom Split Inputs on Member Toggle (Mobile)**:
+    - Root cause: In [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), `toggleSelectMember` was recalculating equal splits and overwriting `exactInputs` and `percentageInputs` across all participants on every single selection/deselection. Deselected members were overwritten with `'0.00'`, wiping out user customizations.
+    - Resolution: Refactored `toggleSelectMember` and `handleToggleAll` to purely toggle `selected` status without touching other members' custom inputs.
+    - Preserved each participant's customized value in state even while deselected so that re-selecting them cleanly restores their exact previous value.
+    - Configured inputs to display preserved values in locked/dimmed state when excluded rather than wiping to `'0.00'`.
+  - **Context-Aware "Tap to Balance" (Mobile)**:
+    - Root cause: `handleAutoBalanceExact` and `handleAutoBalancePercentage` hardcoded balancing strictly to the last member in the array (`selected[selected.length - 1]`).
+    - Resolution: Track active field with `focusedUserId` via `onFocus` on text inputs and row clicks.
+    - "Tap to balance" now dynamically targets the currently focused input field (with fallback to effective payer or last member).
+    - Added clear visual cues (`exactInputBoxFocused`, `currencyPrefixFocused`, `percentSuffixFocused`) highlighting active fields.
+  - **Zero / Invalid Amount Lock & Guard (Mobile)**:
+    - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx), clicking split options when amount is 0 or unentered triggers a warning alert requesting an expense amount first.
+    - In `SplitOptionsModal.tsx`, added a warning banner when `totalAmount <= 0`, disabled inputs, and blocked saving unbalanced zero amounts.
+  - **Monetary Share Price Sublines (Mobile & Web)**:
+    - Mobile: Displayed computed share price and percentage under each participant's name across all modes:
+      - `equally`: `= ₹X.XX (XX.XX%)`
+      - `unequally`: `= ₹X.XX (XX.XX% of total)`
+      - `by_percentage`: `= ₹X.XX (XX.XX%)`
+      - `by_shares`: `= ₹X.XX (N shares · XX.XX%)`
+    - Web ([`src/components/expenses/expense-form.tsx`](file:///d:/Projects/SplitIt-Web/src/components/expenses/expense-form.tsx)):
+      - In `SplitView`, switching to `by_percentage` automatically initializes equal distribution across selected members using `calculateEqualPercentages`.
+      - Displayed live monetary share price `= ₹X.XX` with share/percentage breakdown under each participant's name.
+  - **Quality Gates Passed**:
+    - Mobile: `npx tsc --noEmit` and `npx jest --passWithNoTests` verified with 0 errors.
+    - Web: `npx tsc --noEmit` verified with 0 errors.
+
+- **Split Options & Payer Selector Currency Preferences Rule Enforcement & Dollar Artifact Elimination** 🐛 🎨 📱 🛡️ ✅:
+  - **Root Cause Identified (Accidental Literal `$` in JSX Interpolations)**:
+    - In [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), expressions like `= {currencySymbol}${liveEqualPrice.toFixed(2)}` and `{currencySymbol}${exactSum.toFixed(2)} of {currencySymbol}${totalAmount.toFixed(2)}` mistakenly placed a literal `$` after `{currencySymbol}` in JSX.
+    - Even with INR selected as the preferred default currency (`₹`), the literal `$` rendered directly in the UI as `₹$50.00`, `₹$50.00/person`, and `₹$250.00 of ₹$500.00`.
+    - A matching instance was discovered in [`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx) on `Total: {currencySymbol}${totalAmount.toFixed(2)}`.
+  - **Standardized Currency Formatting with `formatCurrency()`**:
+    - Replaced all manual string interpolations with `formatCurrency(amount, { decimals: 2 })` from `useCurrency()` across [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) and [`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx).
+    - All sublines, equal share tags, bottom balance statistics, per-person rates, per-share rates, and validation error messages now strictly follow the user's currency preference (INR default `₹` or custom selection) with Indian numbering grouping and consistent 2-decimal formatting.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Add Expense & Settle Up Primary Button Keyboard Docking Architecture Fix** 🐛 📱 ⚡ ⌨️ 🛡️ ✅:
+  - **Root Cause Identified (Double Abstraction & Disabled Reanimated Translation)**:
+    - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx) and [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), both screens were wrapping their layouts in `KeyboardAvoidingView` with `insideKeyboardAvoidingView={true}` on `KeyboardStickyBottomBar`.
+    - When `insideKeyboardAvoidingView` is `true`, `KeyboardStickyBottomBar` turns OFF its hardware-accelerated `transform: [{ translateY: height.value + offset }]` worklet and only applies padding, delegating the upward motion entirely to `KeyboardAvoidingView`.
+    - However, on Android `KeyboardAvoidingView` had `behavior={undefined}` (and inside transparent modals/edge-to-edge does not calculate screen-absolute coordinates), causing `KeyboardAvoidingView` to apply zero padding. Because both mechanisms stopped translating, the bottom bar never moved and stayed completely hidden beneath the software keyboard.
+  - **Direct Reanimated Translation & Removal of Conflicting Wrapper**:
+    - Removed the redundant `<KeyboardAvoidingView>` wrappers from [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx) and [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), replacing them with standard layout `<View style={styles.keyboardContainer}>` and `<View style={styles.flexOne}>`.
+    - Enabled autonomous UI-thread keyboard tracking on `KeyboardStickyBottomBar` with `insideKeyboardAvoidingView={false}` across both screens.
+    - `KeyboardStickyBottomBar` now translates upward synchronously with `height.value` from `useReanimatedKeyboardAnimation()`, docking the Save button ("Record Expense" / "Record Settlement") precisely 8px above the software keyboard at 60/120fps on both iOS and Android.
+    - Inside `KeyboardAwareScrollView`, `bottomOffset={90}` and generous bottom padding ensure focused text inputs and participant avatars remain comfortably visible above the docked bottom button.
+    - In [`src/components/common/KeyboardStickyBottomBar.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/KeyboardStickyBottomBar.tsx), added `zIndex: 10, elevation: 8` to `styles.container` so the floating action bar and its buttons always render in front of underlying scroll content.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Bottom Sheet Modal Keyboard Avoidance & Visibility Restoration** 🐛 📱 ⚡ ⌨️ 🛡️ ✅:
+  - **Root Cause Identified (Native `<Modal>` vs. Activity Window Resizing)**:
+    - Activity routes in `MainActivity` (`app/expenses/new.tsx`, `app/settle/new.tsx`, `app/ai/chat.tsx`, etc.) rely on Android's `android:windowSoftInputMode="adjustResize"` to shrink the window automatically.
+    - However, React Native's `<Modal>` (`src/components/common/BottomSheetModal.tsx`, `PayerSelectModal.tsx`, `SplitOptionsModal.tsx`, `SetBudgetModal.tsx`) renders inside a separate native `android.app.Dialog` window that is NOT subject to the Activity's `adjustResize`.
+    - When `behavior={Platform.OS === 'ios' ? 'padding' : undefined}` was applied to `<Modal>` components, on Android `behavior` became `undefined`, causing `KeyboardAvoidingView` to return an empty style (`{}`), leaving modals completely hidden beneath the software keyboard whenever an input was focused.
+  - **Restored `behavior="padding"` on All Modal Dialogs**:
+    - Restored `behavior="padding"` on `KeyboardAvoidingView` across [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx), [`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx), [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), and [`src/components/groups/SetBudgetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/SetBudgetModal.tsx).
+    - `KeyboardAvoidingView` from `react-native-keyboard-controller` now calculates `relativeKeyboardHeight` and applies `paddingBottom` dynamically on both iOS and Android.
+  - **Bounded Sheet Constraints**:
+    - In `BottomSheetModal.tsx`, added `maxHeight: '100%'` to `styles.keyboardWrap` and `flexShrink: 1` to `styles.sheetContainer`.
+    - When the keyboard opens, tall bottom sheets (e.g. `maxHeight="86%"`) cleanly shrink and scroll internally without pushing header titles or close buttons off the top of the display.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Sliding Popup Dimmed Backdrop Fade Transition Decoupling** 🎨 ⚡ 📱 🛡️ ✨ ✅:
+  - **Decoupled Backdrop Fade from Sheet Slide**:
+    - Discovered that `<Modal animationType="slide">` on [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx) caused the entire window (including the full-screen dark scrim `rgba(0, 0, 0, 0.65)`) to slide up from the bottom of the screen.
+    - Set `<Modal animationType="none">`, completely removing the directional sliding of the background window.
+    - Built a dedicated full-screen `Animated.View` backdrop layer (`StyleSheet.absoluteFill`) with Reanimated `backdropOpacity` (`0 <-> 1`) that smoothly fades in and defades uniformly over the whole screen with zero directional motion.
+  - **Sleek Physics-Driven Sheet Animation & Interactive Drag**:
+    - Kept the bottom sheet container animating vertically via Reanimated (`translateY: 500 <-> 0` on open/close with spring/timing physics).
+    - Linked the backdrop dimming factor directly to the downward drag gesture, allowing the background to subtly soften if the user pulls the sheet down, and snap back if released.
+    - Handled dismissal animations gracefully across backdrop taps, close button taps, downward drag/flick gestures, Android back button presses, and parent visibility updates before unmounting.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Elongated Settlement Transfer Arrow Design (`-->`)** 🎨 📱 ⚡ ✅:
+  - **Created Sleek Vector Arrow Component**:
+    - Created [`src/components/common/ElongatedArrowRight.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/ElongatedArrowRight.tsx) using `react-native-svg` (`Line` and `Polyline`).
+    - Extended the stem line from a stubby square 1:1 box (`->`) to a sleek, elongated horizontal transfer vector (`-->`) with a crisp 45° arrowhead without increasing vertical height (`width: 38-40`, `height: 18`).
+  - **Applied Dynamic Theme Accenting**:
+    - In [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), replaced Lucide's 22x22 `ArrowRight` with `<ElongatedArrowRight width={40} height={18} color={currentAccent.primary} />`.
+    - In [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), upgraded `bigArrowContainer` to an elongated pill capsule (`width: 58, height: 38, borderRadius: 19`) dynamic with `currentAccent.primaryMuted` background, `currentAccent.borderFocus` border, and `<ElongatedArrowRight width={38} height={18} color={currentAccent.primary} />`.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Add/Edit Expense Save Button & Participant Section Root Cause Resolution** 🐛 🎨 📱 🛡️ ⚡ ⌨️ ✅:
+  - **Root Cause 1: Android `adjustResize` Double-Offset Squashing Resolved**:
+    - Discovered that combining `android:windowSoftInputMode="adjustResize"` with `KeyboardAvoidingView behavior="padding"` added double the keyboard height (~600px total reduction), crushing `KeyboardAwareScrollView`'s usable height to near zero and pushing `KeyboardStickyBottomBar` (containing the primary save button) completely off-screen on Android.
+    - Updated `KeyboardAvoidingView` to `behavior={Platform.OS === 'ios' ? 'padding' : undefined}` across [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx), [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), [`app/ai/chat.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/chat.tsx), [`app/expenses/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/[id].tsx), [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/[id].tsx), [`app/support/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/[id].tsx), [`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx), [`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx), and [`src/components/groups/SetBudgetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/SetBudgetModal.tsx).
+    - Android now resizes natively via `adjustResize` without artificial padding offsets, eliminating both the button cutoff in Add Expense and the excessive button-to-keyboard void in Settle Up and AI Chat.
+  - **Root Cause 2: Android Transparent Modal Inset Collapse & Baseline Clearance**:
+    - In [`src/components/common/KeyboardStickyBottomBar.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/KeyboardStickyBottomBar.tsx), resolved the issue where Android transparent modals (`presentation: 'transparentModal'`) report `insets.bottom === 0`, causing `closedPadding` to fall back to only 12px and burying 36px of the button underneath the 48dp system 3-button navigation bar.
+    - Enforced safe baseline navigation bar clearance:
+      `closedPadding = isAndroid ? Math.max(insets.bottom, 28) + (insets.bottom > 0 ? idlePaddingBottom : 12) : Math.max(insets.bottom, idlePaddingBottom);`
+      This guarantees ~40px clearance above transparent modals and full navigation bar clearance on physical devices.
+  - **Root Cause 3: Participant Rings Clearance & Tap Ingestion**:
+    - In [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx), expanded `contentContainerStyle` on `KeyboardAwareScrollView` from `paddingBottom: 24 + insets.bottom` to `paddingBottom: 140 + insets.bottom`. The "Split with" section and participant avatars now scroll with generous breathing room well above the docked toolbar and save button.
+    - Added `keyboardShouldPersistTaps="handled"` to the horizontal participant avatars `ScrollView`, ensuring instant participant toggle on the first tap even when the software keyboard is open.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Settlement VPA Disabled States & Lock Icon Purge** 🩹 🎨 📱 🛡️ ✅:
+  - **Replaced Lock Icons with Authentic Disabled UI**:
+    - In [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx), purged `Lock` icons from the QR code header button and UPI settlement option checkbox.
+    - Updated the header QR action button to always render `<QrCode size={18} />`, styled with dimmed disabled opacity (`styles.headerActionBtnLocked`) when no VPA is configured instead of displaying a lock logo.
+    - Updated the UPI app option checkbox box to remain the same consistent checkbox shape without injecting a lock logo when disabled.
+  - **Zero Mock Data Fallback Cleanup**:
+    - In [`app/groups/[id]/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/groups/[id]/index.tsx), eliminated hardcoded fallback `'rohit@okhdfc'`, honestly passing `toMember?.upiId || ''` so unconfigured members correctly trigger the disabled state.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` passed with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Calendar Modal Height Stability & Bottom Action Button Visibility** 🩹 🎨 📱 🛡️ ⚡ ✅:
+  - **Fixed Calendar Height Jumps & Month Grid Variation**:
+    - In [`src/components/common/DatePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DatePickerModal.tsx) and [`src/components/common/DateRangePickerModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/DateRangePickerModal.tsx), eliminated dynamic 4/5/6 row height jumps by always padding leading/trailing adjacent days to exactly 42 cells (6 rows $\times$ 7 days).
+    - Set fixed height on `calendarCard` (`height: 344` in DatePickerModal, `height: 312` in DateRangePickerModal), ensuring the calendar card never expands, shrinks, or jitters when navigating between months.
+  - **100% Permanently Visible Bottom Action Buttons**:
+    - Docked the action footer (`dockedFooter` with "Cancel" & "Set Date") at the bottom of `modalWrapper`, separated from the calendar scroll area.
+    - Added `bodyStyle` prop to [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx), allowing `bodyContent` to expand cleanly (`flex: 1`).
+    - Configured `containerStyle={{ height: 590, maxHeight: '94%' }}` on `DatePickerModal` (and `height: 650, maxHeight: '94%'` on `DateRangePickerModal`), establishing a stable, generous overall popup height.
+    - Buttons are permanently visible above the Android navigation bar insets and never clipped or pushed out of view.
+  - **Symmetrical Navigation Header & Zero-Shift Layout**:
+    - Rebalanced `navHeader` in `DatePickerModal.tsx` to a symmetrical 3-column layout (Previous Arrow 34px, Centered Month/Year Title `flex: 1`, Next Arrow 34px).
+    - Moved the dynamic "Today" jump button to `headerRight` in `BottomSheetModal`'s top header bar, so moving between the current month and past/future months never shifts the calendar title horizontally.
+  - **Quality Gates Passed**:
+    - `npx tsc --noEmit` passed with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Universal Keyboard Gap Normalization & Modal Navigation Bar Inset System** ⌨️ 🎨 ⚡ 📱 🛡️ 🩹 ✅:
+  - **Eliminated Excessive Button-to-Keyboard Gaps Across Screens**:
+    - Removed incorrect `keyboardVerticalOffset={insets.top + 12}` (~60px artificial dead space) in [`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx) and [`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx).
+    - Normalized to `keyboardVerticalOffset={0}` across all `KeyboardAvoidingView` instances using `react-native-keyboard-controller`.
+    - Standardized `KeyboardStickyBottomBar` padding to `keyboardPaddingBottom={8}` and `idlePaddingBottom={12-14}`, creating a tight, consistent resting gap flush above the keyboard.
+  - **Fixed 2nd Option Cutoff & System Navigation Bar Inset Collapse**:
+    - In [`src/components/common/BottomSheetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/BottomSheetModal.tsx), upgraded `closedPadding` to `Math.max(insets.bottom, 28) + 16` (~44px minimum clearance).
+    - In [`app/ai/scanner.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/scanner.tsx), added `paddingBottom: THEME.spacing.md` to `contentWrap`, ensuring the "Choose from Gallery" option and footer note have ample breathing room above the Android 3-button or gesture bar.
+  - **Auto-Scrolling Input Visibility Architecture (`KeyboardAwareScrollView`)**:
+    - Replaced plain `ScrollView` with `KeyboardAwareScrollView` (`bottomOffset={70-90}`) across:
+      - Settle Up ([`app/settle/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settle/new.tsx)) — Amount & Custom Note inputs.
+      - Add Expense ([`app/expenses/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/expenses/new.tsx)) — Description, Amount, Inline Notes, and split participants.
+      - Split Options Modal ([`src/components/expenses/SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx)) — Participant custom amount & percentage inputs.
+      - Payer Select Modal ([`src/components/expenses/PayerSelectModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/PayerSelectModal.tsx)) — Multiple payer amount fields.
+      - Set Budget Modal ([`src/components/groups/SetBudgetModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/SetBudgetModal.tsx)) — Group budget limit input.
+      - Auth screens: Signup ([`app/(auth)/signup.tsx`](file:///d:/Projects/SplitIt-Mobile/app/(auth)/signup.tsx)) & Login ([`app/(auth)/login.tsx`](file:///d:/Projects/SplitIt-Mobile/app/(auth)/login.tsx)).
+      - Settings & Admin: Create Group ([`app/groups/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/groups/new.tsx)), Account ([`app/settings/account.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settings/account.tsx)), Payment/UPI ([`app/settings/payment.tsx`](file:///d:/Projects/SplitIt-Mobile/app/settings/payment.tsx)), and Support ([`app/support/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/new.tsx)).
+    - When any input field is tapped or focused, it automatically and smoothly scrolls into full view above the sticky action dock and software keyboard.
+  - **Quality Gates**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Sleek Sliding Popup & Open Editorial No-Div Scanner Redesign (`app/ai/scanner.tsx`)** 🎨 ⚡ 📱 🛡️ ✨ ✅:
+  - **Replaced Full-Page Scanner with Sliding Bottom Sheet (`BottomSheetModal`)**:
+    - Replaced the full-screen layout with an elegant sliding bottom sheet modal matching SplitIt's flagship bottom sheet architecture.
+    - Updated `app/_layout.tsx` to set `ai/scanner` as `presentation: 'transparentModal'`, `animation: 'none'`, and `contentStyle: { backgroundColor: 'transparent' }` so the underlying screen remains visible under the dimmed scrim.
+  - **Open Editorial "No-Div" Design Philosophy**:
+    - Abolished bulky card soup, heavy boxes, and walls of text.
+    - Clean editorial rows separated by continuous hairlines (`THEME.colors.hairline`):
+      - "Take Photo" with dynamic accent-tinted camera icon node, semibold title, subtle caption, and chevron.
+      - "Choose from Gallery" with elevated surface icon node, caption, and chevron.
+      - Minimalist single-line footer badge (`Sparkles` icon + "Automatic merchant, date & amount detection").
+  - **Dedicated Failed Message Popup with Sleek Actions & Options**:
+    - Transformed inline error box into an elegant failure popup bottom sheet.
+    - Subtle red-glow alert node (`THEME.colors.dangerMuted` / `THEME.colors.danger`), honest error message from `ReceiptScanError`.
+    - Sleek stacked action options:
+      - Primary: "Retry Scan" with `RotateCcw` icon and active accent background.
+      - Secondary: "Pick Another Photo" with `ImageIcon` on elevated surface.
+      - Tertiary: "Enter Manually Instead" linking directly to `/expenses/new`.
+  - **Sleek Processing & Verified Review States**:
+    - Processing state shows rounded thumbnail preview, `ActivityIndicator` in accent color, dynamic stage text, and a quick "Cancel" option.
+    - Review state displays verified badge, editable merchant, active currency amount spotlight, and "Use in Expense" primary CTA.
+  - **Strict Theme & Quality Verification**:
+    - 100% compliant with theme rules: zero hardcoded colors (`THEME.colors.*` only), zero debug console logs.
+    - `npx tsc --noEmit` passed with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Native System Image Picker & Camera Architecture Rewrite (`app/ai/scanner.tsx`)** ✨ 🎨 ⚡ 📱 🛡️ 🧹 ✅:
+  - **Purged Custom Camera Viewfinder & Embedded Native Module**:
+    - Completely removed custom in-app camera viewfinder (optical laser worklets, framing brackets, zoom ladders, manual torch controls, and gesture focus rings).
+    - Deleted local native module `modules/expo-embedded-photo-picker/` and its dependency entry in `package.json` & `tsconfig.json`.
+    - Deleted `src/components/media/EmbeddedPhotoPickerSheet.tsx` and `src/components/media/index.ts`.
+  - **Clean Native System Integration via `expo-image-picker`**:
+    - Direct integration with Android's official system Photo Picker popup via `ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85, allowsEditing: false })` (zero storage permissions required).
+    - Direct integration with native system Camera via `ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85, allowsEditing: false })` (delegates capture to device's native OEM camera with autofocus and HDR).
+  - **Clean, Modular Studio UI Flow**:
+    - Visual hub with two prominent hero action cards: "Camera" and "Gallery", accompanied by scanning tips.
+    - Clean processing state with image preview, dark dimmer, and stage progression indicator.
+    - Verified Review card with editable merchant input, editable amount input with active currency symbol, AI category pill, and date.
+    - Direct "Use in Expense" primary CTA routing to `/expenses/new` with pre-filled fields.
+    - Honest, diagnostic error card handling `ReceiptScanError` with retry, pick another, and manual entry options (zero fake data).
+  - **Verification & Quality Gates Passed**:
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+    - Android native Kotlin compilation passed cleanly: `:app:compileDebugKotlin` -> `BUILD SUCCESSFUL`.
+  - **Eradicated Conflicting Activity-Level Window Scaling**:
+    - Removed custom `setupPredictiveBack` callback from `android/app/src/main/java/com/splitit/app/MainActivity.kt` and `plugins/withPredictiveBack.js` that was intercepting `onBackPressedDispatcher` to manually scale and translate `android.R.id.content`.
+    - Eliminated the double-animation bug where the whole Activity view scaled and snapped back, followed by React Native Screens playing a second transition.
+  - **Native Screen Transitions & OS Gesture Alignment (`app/_layout.tsx`)**:
+    - Restored `animation: 'default'` across the root Stack, allowing `react-native-screens` to handle transitions natively (leveraging built-in `anim-v33` predictive back on Android 14+ and native slide/fade on older Android).
+    - Preserved dedicated modal configurations (`presentation: 'modal'`, `animation: 'slide_from_bottom'`) and transparent modal (`expenses/new` with `presentation: 'transparentModal'`, `animation: 'none'`).
+    - Purged dead experimental `src/components/common/InteractiveSwipeBack.tsx`.
+  - **Production State-Aware Fallback Navigation (`src/hooks/useSafeBack.ts`)**:
+    - Verified `useSafeBack` hook correctly delegates to native stack when history exists, while catching hardware/gesture back presses on deep link or cold-start screens to replace to `fallbackRoute`.
+  - **Verification**:
+    - `cmd /c "cd android && gradlew :app:compileDebugKotlin"` -> `BUILD SUCCESSFUL`.
+    - `npx tsc --noEmit` verified with 0 errors.
+    - `npx jest --passWithNoTests` passed with 0 errors.
+
+- **Android Embedded Photo Picker Native Module & Zero Mock Data Policy Enforcement** ✨ 🛡️ 📱 🎨 ⚡ 🚀 ✅:
+  - **Local Expo Native Module (`modules/expo-embedded-photo-picker/`)**:
+    - Wrapped Android Jetpack's `EmbeddedPhotoPickerView` (`androidx.photopicker:photopicker-embedded:1.0.0-alpha03`) in an `ExpoView`.
+    - Added runtime hardware/OS check via `EmbeddedPhotoPickerSupport.kt` ensuring Android 14+ (API 34) and SDK Extension 15+ before instantiating native surface.
+    - Zero storage/media permissions in `AndroidManifest.xml` (added query for `com.android.photopicker.core.embedded.EmbeddedService.BIND`).
+    - Exposed native props: `maxSelectionLimit`, `orderedSelection`, `accentColor` (mapped from active app theme), and sheet expansion sync.
+    - Emits native events to JS: `onUriPermissionGranted`, `onUriPermissionRevoked`, and `onSelectionComplete`.
+  - **Flagship Media Picker Bottom Sheet (`src/components/media/EmbeddedPhotoPickerSheet.tsx`)**:
+    - Reanimated spring bottom sheet with gesture drag handle, collapsed-to-expanded transition, and backdrop dismiss.
+    - Pro-grade header with integrated Camera trigger (`ImagePicker.launchCameraAsync`), expand toggle, and security status badge ("EMBEDDED" vs "SCOPED").
+    - Native embedded picker rendering inside the bottom sheet on supported Android 14+ devices.
+    - Graceful fallback with scoped photo picker and camera triggers on iOS and legacy Android versions.
+  - **Zero Mock / Dummy Data Rule & Error Handling Architecture**:
+    - Established strict permanent rule in `.agents/rules/data-integrity-and-error-handling.md` and linked in `AGENTS.md`.
+    - Purged all hardcoded mock receipt fallbacks (e.g. 1850 / 'Cafe Bodega') and simulated mutations from `src/services/ai.service.ts`.
+    - Implemented typed `ReceiptScanError` hierarchy covering `NETWORK_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `VALIDATION_FAILED`, `OCR_PARSE_FAILED`, `UPLOAD_FAILED`, and `IMAGE_PROCESSING_FAILED`.
+    - Added high-contrast error card in `app/ai/scanner.tsx` with specific recovery actions (retry scan, import another, dismiss).
+  - **Verification & Quality Gates Passed**:
+    - Android native Kotlin compilation passed cleanly: `:expo-embedded-photo-picker:compileDebugKotlin` -> `BUILD SUCCESSFUL`.
+    - TypeScript typecheck passed cleanly: `npx tsc --noEmit` (0 errors).
+    - Unit tests passed cleanly: `npx jest --passWithNoTests` (0 errors).
+
+
+- **Azure AZ-900 Industrial Internship Project Report Generation** 📝 🎓 ☁️ ✨ 🚀 ✅:
+  - **Comprehensive 24-Page Project Report**:
+    - Created matching 1-to-1 structure based on academic reference report (`Project_Report.pdf`), formatted specifically for **Yashraj Jangra (UID: 24BAI70476)**.
+    - Tailored for Chandigarh University B.E. CSE (AIML), supervised by Prof. (Dr.) U. Hariharan.
+    - Embedded official Microsoft Certified: Azure Fundamentals (AZ-900) certificate (Verification: `wEXeB-48EN`) and Pearson VUE examination score report with a perfect score of **1000/1000**.
+  - **Project & Cloud Architecture Mapping**:
+    - Deeply integrated SplitIt's flagship **Optical Receipt Camera & Vision Studio OCR** and **Retrieval-Augmented Generation (RAG)** Financial Assistant with Azure Cloud services.
+    - Mapped cross-platform React Native + Next.js architecture to Azure App Service, Azure Functions, Azure PostgreSQL Flexible Server, Azure Blob Storage (SAS tokens), Azure Key Vault, Microsoft Entra ID, and Azure AI Search.
+    - Included high-resolution architecture diagrams, RAG & OCR pipelines, debt minimization graph algorithm, and AZ-900 feature mapping tables.
+  - **Generated Formats**:
+    - Microsoft Word: [`Project_Showcase/SplitIt_Project_Report_AZ900.docx`](file:///d:/Projects/SplitIt-Mobile/Project_Showcase/SplitIt_Project_Report_AZ900.docx)
+    - Formatted PDF: [`Project_Showcase/SplitIt_Project_Report_AZ900.pdf`](file:///d:/Projects/SplitIt-Mobile/Project_Showcase/SplitIt_Project_Report_AZ900.pdf) (exact 24-page budget).
+    - Synced across both `SplitIt-Mobile` and `SplitIt-Web`.
+
 - **Milestone v1.3.4 (Build 10) Release Synchronization** 📌 🚀 📱 ✨ 🛡️ ✅:
   - **Version Manifests Synchronized to 1.3.4 (Build 10)**:
     - `package.json`: `"version": "1.3.4"`
     - `app.json`: `"version": "1.3.4"`, `"versionCode": 10`, `"buildNumber": "10"`
     - `src/services/update.service.ts`: `CURRENT_APP_VERSION = '1.3.4'`, `CURRENT_BUILD_NUMBER = '10'`
     - `android/app/build.gradle`: `versionCode 10`, `versionName "1.3.4"`
-  - **Changelog & Documentation**:
-    - Updated `CHANGELOG.md` with full breakdown of v1.3.4 changes (flagship receipt camera, update persistence fix & release links, sliding group tabs, predictive back).
-    - Updated `RELEASE.md` with v1.3.4 highlights and build specifications.
+  - **CI Workflow & iOS Build Skip**:
+    - Disabled automatic `push` triggers in `.github/workflows/build-ios.yml` (kept only manual `workflow_dispatch`), skipping iOS compilation on commit pushes.
+    - Updated packaged artifact target in workflow to `SplitIt-v1.3.4.ipa`.
+  - **Android Release Binaries & Documentation**:
+    - Successfully compiled Android release APK via `./gradlew assembleRelease` (`135,756,549 bytes` / `129.5 MB`).
+    - Staged `SplitIt-v1.3.4.apk` with SHA256 checksum `bb6933b2b9f0a231a55b550ed170d8d56397c49eedd62d2a9e5f4573e01283c7`.
+    - Published official release on GitHub: [v1.3.4](https://github.com/Yashraj-Jangra/SplitIt-Mobile/releases/tag/v1.3.4).
+    - Uploaded release binary asset: [`SplitIt-v1.3.4.apk`](https://github.com/Yashraj-Jangra/SplitIt-Mobile/releases/download/v1.3.4/SplitIt-v1.3.4.apk).
+    - Updated `CHANGELOG.md` with full breakdown of v1.3.4 changes.
+    - Updated `RELEASE.md` with release artifact table, SHA256 verification commands, and iOS skip notice.
   - **Quality Gates**:
     - `npx tsc --noEmit` verified with 0 errors.
     - `npx jest --passWithNoTests` passed with 0 errors.

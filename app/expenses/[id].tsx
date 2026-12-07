@@ -13,7 +13,8 @@ import {
   Platform,
 } from 'react-native';
 import { QuantumSpinner } from '../../src/components/brand/QuantumLogo';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
 import { useSafeBack } from '../../src/hooks/useSafeBack';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -57,6 +58,10 @@ import { SplitBreakdownSkeleton } from '../../src/components/skeletons/SplitBrea
 export default function ExpenseDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const animatedScrollContainerStyle = useAnimatedStyle(() => ({
+    marginBottom: -keyboardHeight.value,
+  }));
   const { requireOnline } = useNetwork();
   const { user } = useAuth();
   const { currentAccent } = useAppTheme();
@@ -137,7 +142,7 @@ export default function ExpenseDetailScreen() {
     }
   }, [user?.id]);
 
-  const currentUserId = user?.id || cachedUserId || 'u1';
+  const currentUserId = user?.id || cachedUserId || '';
 
   // Receipt Modal State
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
@@ -324,6 +329,24 @@ export default function ExpenseDetailScreen() {
     }
   };
 
+  const uploadAndPersistReceipt = async (localUri: string) => {
+    try {
+      const uploadedUrl = await expenseService.uploadReceiptImage(localUri);
+      if (!uploadedUrl) {
+        haptics.error();
+        Alert.alert(
+          'Upload Failed',
+          'Could not upload receipt image to server. Please check your connection and try again.'
+        );
+        return;
+      }
+      await persistReceipt(uploadedUrl);
+    } catch {
+      haptics.error();
+      Alert.alert('Upload Failed', 'Could not process or upload receipt image. Please try again.');
+    }
+  };
+
   const promptPickReceipt = () => {
     Alert.alert('Attach Receipt', 'Choose receipt photo source', [
       { text: 'Cancel', style: 'cancel' },
@@ -339,10 +362,7 @@ export default function ExpenseDetailScreen() {
             quality: 0.82,
           });
           if (!res.canceled && res.assets?.[0]?.uri) {
-            const localUri = res.assets[0].uri;
-            setExpense((prev) => (prev ? { ...prev, receiptImageUrl: localUri } : prev));
-            const uploadedUrl = await expenseService.uploadReceiptImage(localUri);
-            await persistReceipt(uploadedUrl || localUri);
+            await uploadAndPersistReceipt(res.assets[0].uri);
           }
         },
       },
@@ -354,10 +374,7 @@ export default function ExpenseDetailScreen() {
             quality: 0.82,
           });
           if (!res.canceled && res.assets?.[0]?.uri) {
-            const localUri = res.assets[0].uri;
-            setExpense((prev) => (prev ? { ...prev, receiptImageUrl: localUri } : prev));
-            const uploadedUrl = await expenseService.uploadReceiptImage(localUri);
-            await persistReceipt(uploadedUrl || localUri);
+            await uploadAndPersistReceipt(res.assets[0].uri);
           }
         },
       },
@@ -629,11 +646,9 @@ export default function ExpenseDetailScreen() {
           <ArrowLeft size={20} color={THEME.colors.text} />
         </TouchableOpacity>
 
-        <View style={styles.navGroupBadge}>
-          <Text style={styles.navGroupText} numberOfLines={1}>
-            {expense?.groupName || 'Expense Details'}
-          </Text>
-        </View>
+        <Text style={styles.headerGroupName} numberOfLines={1}>
+          {expense?.groupName || 'Expense Details'}
+        </Text>
 
         <View style={styles.headerActions}>
           <TouchableOpacity
@@ -669,11 +684,8 @@ export default function ExpenseDetailScreen() {
       </View>
 
       {/* ── 2. SCROLLABLE CONTENT BODY ── */}
-      <KeyboardAvoidingView
-        style={styles.flexOne}
-        behavior="padding"
-        keyboardVerticalOffset={0}
-      >
+      <View style={styles.flexOne}>
+        <Animated.View style={[{ flex: 1 }, animatedScrollContainerStyle]}>
         <ScrollView
           ref={scrollViewRef}
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 40 + insets.bottom }]}
@@ -935,12 +947,16 @@ export default function ExpenseDetailScreen() {
                             ) : ch.type === 'added' ? (
                               <View style={styles.changeActionRow}>
                                 <UserPlus size={10} color={THEME.colors.success} />
-                                <Text style={styles.changeAddedText}>Added {ch.detail}</Text>
+                                <Text style={styles.changeAddedText}>
+                                  {ch.detail ? (ch.detail.startsWith('Added') ? ch.detail : `Added ${ch.detail}`) : 'Added'}
+                                </Text>
                               </View>
                             ) : ch.type === 'removed' ? (
                               <View style={styles.changeActionRow}>
                                 <UserMinus size={10} color={THEME.colors.critical} />
-                                <Text style={styles.changeRemovedText}>Removed {ch.detail}</Text>
+                                <Text style={styles.changeRemovedText}>
+                                  {ch.detail ? (ch.detail.startsWith('Removed') ? ch.detail : `Removed ${ch.detail}`) : 'Removed'}
+                                </Text>
                               </View>
                             ) : (
                               <Text style={styles.changeGeneric}>{ch.from}</Text>
@@ -957,10 +973,11 @@ export default function ExpenseDetailScreen() {
             </View>
           </View>
         </ScrollView>
+        </Animated.View>
 
         {/* Bottom Docked "Add a comment" Bar */}
         <KeyboardStickyBottomBar
-          insideKeyboardAvoidingView
+          insideKeyboardAvoidingView={false}
           bordered
           idlePaddingBottom={8}
           keyboardPaddingBottom={8}
@@ -992,7 +1009,7 @@ export default function ExpenseDetailScreen() {
             </TouchableOpacity>
           </View>
         </KeyboardStickyBottomBar>
-      </KeyboardAvoidingView>
+      </View>
 
 
 
@@ -1071,25 +1088,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navGroupBadge: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: THEME.radius.full,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    maxWidth: 200,
-  },
-  navGroupText: {
-    fontSize: 12,
+  headerGroupName: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 8,
+    fontSize: 16,
     fontWeight: '700',
     color: THEME.colors.text,
-    letterSpacing: 0.2,
+    letterSpacing: -0.2,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
 
   // Scroll Content

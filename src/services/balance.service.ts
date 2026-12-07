@@ -1,5 +1,5 @@
 import { authService } from './auth.service';
-import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
+import { getAuthenticatedHeaders, API_BASE_URL, notifyUnauthorizedIfNeeded } from './api-headers';
 import { demoService } from './demo.service';
 import { groupService } from './group.service';
 import { storageService, STORAGE_KEYS } from './storage.service';
@@ -48,7 +48,30 @@ export interface UserBalanceSummary {
   };
 }
 
+const BALANCE_CACHE_FRESH_TTL_MS = 15_000;
+
 let _cachedBalanceSummary: UserBalanceSummary | null = null;
+let _balanceSummaryFetchedAt = 0;
+const _inFlightBalanceSummary = new Map<string, Promise<UserBalanceSummary>>();
+
+function createEmptyBalanceSummary(): UserBalanceSummary {
+  const defaultHistory = calculateBalanceHistory([], 30);
+  return {
+    netBalance: 0,
+    totalOwed: 0,
+    totalOwe: 0,
+    trendPercentage: 0,
+    chartData: defaultHistory.chartData,
+    domain: defaultHistory.domain,
+    gradientOffset: defaultHistory.gradientOffset,
+    minBalance: defaultHistory.minBalance,
+    maxBalance: defaultHistory.maxBalance,
+    obligations: {
+      owedToYou: [],
+      youOwe: [],
+    },
+  };
+}
 
 export const balanceService = {
   /**
@@ -81,6 +104,8 @@ export const balanceService = {
    */
   clearCache(): void {
     _cachedBalanceSummary = null;
+    _balanceSummaryFetchedAt = 0;
+    _inFlightBalanceSummary.clear();
   },
 
   /**
@@ -91,74 +116,112 @@ export const balanceService = {
    * 4. Calculates 30-day cumulative net balance history with zero-split gradient offset (flat 0 if empty).
    */
   async getUserBalanceSummary(options?: { forceRefresh?: boolean }): Promise<UserBalanceSummary> {
-    if (options?.forceRefresh) {
-      _cachedBalanceSummary = null;
+    const forceRefresh = Boolean(options?.forceRefresh);
+    if (!forceRefresh && _cachedBalanceSummary && Date.now() - _balanceSummaryFetchedAt < BALANCE_CACHE_FRESH_TTL_MS) {
+      return _cachedBalanceSummary;
     }
-    const currentUser = await authService.getCachedUser();
-    const currentUserId = currentUser?.id || 'u1';
 
-    try {
-      const token = await authService.getToken();
+    const requestKey = forceRefresh ? 'force' : 'normal';
+    const existing = _inFlightBalanceSummary.get('force') || _inFlightBalanceSummary.get(requestKey);
+    if (existing) {
+      return existing;
+    }
 
-      const groups = await groupService.getUserGroups({ forceRefresh: options?.forceRefresh });
+    let task: Promise<UserBalanceSummary> | null = null;
+    task = (async () => {
+      const currentUser = await authService.getCachedUser();
+      const currentUserId = currentUser?.id || '';
 
-      // Check if user is currently viewing demo mode
-      const hasDemoGroups = groups.some((g) => g.id.startsWith('demo_'));
-      if (hasDemoGroups) {
-        const demoSummary = demoService.getDemoBalanceSummary();
-        _cachedBalanceSummary = demoSummary;
-        return demoSummary;
-      }
+      try {
+        const token = await authService.getToken();
 
-      if (groups.length === 0) {
-        const isDemoActive = await demoService.isDemoModeActive(currentUserId);
-        if (isDemoActive) {
+        const groups = await groupService.getUserGroups({ forceRefresh });
+
+        // Check if user is currently viewing demo mode
+        const hasDemoGroups = groups.some((g) => g.id.startsWith('demo_'));
+        if (hasDemoGroups) {
           const demoSummary = demoService.getDemoBalanceSummary();
           _cachedBalanceSummary = demoSummary;
+          _balanceSummaryFetchedAt = Date.now();
           return demoSummary;
         }
-      }
 
-      let expensesRaw: any[] = [];
-      let settlementsRaw: any[] = [];
-      const groupBalancesArrays: any[][] = [];
+        if (groups.length === 0 && currentUserId) {
+          const isDemoActive = await demoService.isDemoModeActive(currentUserId);
+          if (isDemoActive) {
+            const demoSummary = demoService.getDemoBalanceSummary();
+            _cachedBalanceSummary = demoSummary;
+            _balanceSummaryFetchedAt = Date.now();
+            return demoSummary;
+          }
+        }
 
-      if (token) {
+        if (!token) {
+          const stored = currentUserId
+            ? await storageService.getItem<UserBalanceSummary>(STORAGE_KEYS.BALANCE_SUMMARY(currentUserId))
+            : null;
+          if (stored) {
+            _cachedBalanceSummary = stored;
+            return stored;
+          }
+          return createEmptyBalanceSummary();
+        }
+
+        let expensesRaw: any[] = [];
+        let settlementsRaw: any[] = [];
+        const groupBalancesArrays: any[][] = [];
+        let expOk = false;
+        let stlOk = false;
+        let balancesOkCount = 0;
+
         const headers = getAuthenticatedHeaders(token);
 
-        const [expensesRes, settlementsRes, ...groupBalanceResults] = await Promise.allSettled([
-          fetch(`${API_BASE_URL}/api/expenses`, { headers }),
-          fetch(`${API_BASE_URL}/api/settlements`, { headers }),
-          ...groups.map((g) =>
-            fetch(`${API_BASE_URL}/api/groups/${g.id}/balances`, { headers }).then((r) =>
-              r.ok ? r.json() : []
-            )
+        const [expensesRes, settlementsRes, groupBalanceResults] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/expenses`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/settlements`, { headers }).catch(() => null),
+          groupService.getGroupBalancesBatch(
+            groups.map((g) => g.id),
+            token,
+            false
           ),
         ]);
 
-        if (expensesRes.status === 'fulfilled' && expensesRes.value.ok) {
-          const expData = await expensesRes.value.json().catch(() => []);
+        if (expensesRes?.status === 401 || settlementsRes?.status === 401) {
+          notifyUnauthorizedIfNeeded(401, token);
+        }
+
+        if (expensesRes?.ok) {
+          const expData = await expensesRes.json().catch(() => null);
           if (Array.isArray(expData)) {
+            expOk = true;
             expensesRaw = expData;
-            if (expData.length > 0) {
+            if (expData.length > 0 && currentUserId) {
               await demoService.dismissDemoMode(currentUserId);
             }
           }
         }
 
-        if (settlementsRes.status === 'fulfilled' && settlementsRes.value.ok) {
-          const setttData = await settlementsRes.value.json().catch(() => []);
-          if (Array.isArray(setttData)) settlementsRaw = setttData;
+        if (settlementsRes?.ok) {
+          const setttData = await settlementsRes.json().catch(() => null);
+          if (Array.isArray(setttData)) {
+            stlOk = true;
+            settlementsRaw = setttData;
+          }
         }
 
         groupBalanceResults.forEach((res) => {
-          if (res.status === 'fulfilled' && Array.isArray(res.value)) {
-            groupBalancesArrays.push(res.value);
+          if (Array.isArray(res)) {
+            balancesOkCount += 1;
+            groupBalancesArrays.push(res);
           } else {
             groupBalancesArrays.push([]);
           }
         });
-      }
+
+        // If every network request failed (offline/transient outage), preserve previously stored summary
+        if (!expOk && !stlOk && (groups.length === 0 || balancesOkCount === 0)) {
+          throw new Error('All balance summary endpoints failed');
+        }
 
       // User profile cache across all groups and balances
       const userProfileMap = new Map<string, ObligationUser>();
@@ -337,52 +400,78 @@ export const balanceService = {
         }
       });
 
-      // Calculate 30-day balance history strictly from real transactions (no synthetic spikes)
-      const history: BalanceHistoryCalculation = calculateBalanceHistory(transactions, 30);
+        // Calculate 30-day balance history strictly from real transactions when both feeds succeeded
+        const previousSummary =
+          _cachedBalanceSummary ||
+          (currentUserId
+            ? await storageService.getItem<UserBalanceSummary>(STORAGE_KEYS.BALANCE_SUMMARY(currentUserId))
+            : null);
 
-      const result: UserBalanceSummary = {
-        netBalance,
-        totalOwed,
-        totalOwe,
-        trendPercentage: history.trendPercentage,
-        chartData: history.chartData,
-        domain: history.domain,
-        gradientOffset: history.gradientOffset,
-        minBalance: history.minBalance,
-        maxBalance: history.maxBalance,
-        obligations: {
-          owedToYou: owedToYouList,
-          youOwe: youOweList,
-        },
-      };
+        const history: BalanceHistoryCalculation =
+          expOk && stlOk
+            ? calculateBalanceHistory(transactions, 30)
+            : previousSummary
+            ? {
+                netBalance: previousSummary.netBalance,
+                trendPercentage: previousSummary.trendPercentage,
+                chartData: previousSummary.chartData,
+                domain: previousSummary.domain,
+                gradientOffset: previousSummary.gradientOffset,
+                minBalance: previousSummary.minBalance,
+                maxBalance: previousSummary.maxBalance,
+              }
+            : calculateBalanceHistory(transactions, 30);
 
-      _cachedBalanceSummary = result;
-      await storageService.setItem(STORAGE_KEYS.BALANCE_SUMMARY(currentUserId), result);
-      return result;
-    } catch {
-      const cached = await storageService.getItem<UserBalanceSummary>(STORAGE_KEYS.BALANCE_SUMMARY(currentUserId));
-      if (cached) {
-        _cachedBalanceSummary = cached;
-        return cached;
+        const allOk = expOk && stlOk && balancesOkCount === groups.length;
+        const balancesIncomplete = groups.length > 0 && balancesOkCount < groups.length;
+
+        const result: UserBalanceSummary = {
+          netBalance:
+            balancesIncomplete && previousSummary ? previousSummary.netBalance : netBalance,
+          totalOwed:
+            balancesIncomplete && previousSummary ? previousSummary.totalOwed : totalOwed,
+          totalOwe:
+            balancesIncomplete && previousSummary ? previousSummary.totalOwe : totalOwe,
+          trendPercentage: history.trendPercentage,
+          chartData: history.chartData,
+          domain: history.domain,
+          gradientOffset: history.gradientOffset,
+          minBalance: history.minBalance,
+          maxBalance: history.maxBalance,
+          obligations:
+            balancesIncomplete && previousSummary?.obligations
+              ? previousSummary.obligations
+              : {
+                  owedToYou: owedToYouList,
+                  youOwe: youOweList,
+                },
+        };
+
+        if (allOk) {
+          _cachedBalanceSummary = result;
+          _balanceSummaryFetchedAt = Date.now();
+          if (currentUserId) {
+            await storageService.setItem(STORAGE_KEYS.BALANCE_SUMMARY(currentUserId), result);
+          }
+        }
+        return result;
+      } catch {
+        const cached = currentUserId
+          ? await storageService.getItem<UserBalanceSummary>(STORAGE_KEYS.BALANCE_SUMMARY(currentUserId))
+          : null;
+        if (cached) {
+          _cachedBalanceSummary = cached;
+          return cached;
+        }
+        return createEmptyBalanceSummary();
+      } finally {
+        if (_inFlightBalanceSummary.get(requestKey) === task) {
+          _inFlightBalanceSummary.delete(requestKey);
+        }
       }
+    })();
 
-      // Safe clean empty fallback
-      const defaultHistory = calculateBalanceHistory([], 30);
-      return {
-        netBalance: 0,
-        totalOwed: 0,
-        totalOwe: 0,
-        trendPercentage: 0,
-        chartData: defaultHistory.chartData,
-        domain: defaultHistory.domain,
-        gradientOffset: defaultHistory.gradientOffset,
-        minBalance: defaultHistory.minBalance,
-        maxBalance: defaultHistory.maxBalance,
-        obligations: {
-          owedToYou: [],
-          youOwe: [],
-        },
-      };
-    }
+    _inFlightBalanceSummary.set(requestKey, task);
+    return task;
   },
 };

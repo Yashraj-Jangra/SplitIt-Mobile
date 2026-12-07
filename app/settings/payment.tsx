@@ -1,4 +1,4 @@
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -101,11 +101,12 @@ export default function PaymentSettingsScreen() {
         keyboardVerticalOffset={0}
         style={{ flex: 1 }}
       >
-        <ScrollView
+        <KeyboardAwareScrollView
           contentContainerStyle={[styles.scrollContent, { paddingBottom: 40 + insets.bottom }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          bottomOffset={30}
         >
           {/* ── CARD: UPI / VPA ── */}
           <View style={styles.card}>
@@ -183,7 +184,7 @@ export default function PaymentSettingsScreen() {
               Your UPI VPA is used by other SplitIt members to send you money when settling group debts. It appears on your payment QR code.
             </Text>
           </View>
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

@@ -21,7 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, AlertCircle, Sparkles } from 'lucide-react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../common/KeyboardStickyBottomBar';
 import { calculateEqualAmounts } from '@splitit/core';
 import { THEME } from '../../constants/theme';
@@ -71,7 +71,7 @@ export function PayerSelectModal({
   initialMultiPayers = [],
   onConfirm,
 }: PayerSelectModalProps) {
-  const { currencySymbol } = useCurrency();
+  const { currencySymbol, formatCurrency } = useCurrency();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const horizontalScrollRef = useRef<ScrollViewInstance>(null);
@@ -85,52 +85,63 @@ export function PayerSelectModal({
   const [selectedPayers, setSelectedPayers] = useState<Record<string, boolean>>({});
   const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const hasInitializedRef = useRef(false);
 
   useEffect(() => {
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
     if (visible) {
-      setPayerType(initialPayerType);
-      setSelectedSingleId(initialSinglePayerId || currentUserId || members[0]?.id || '');
-      setErrorMessage(null);
+      if (!hasInitializedRef.current) {
+        hasInitializedRef.current = true;
+        setPayerType(initialPayerType);
+        setSelectedSingleId(initialSinglePayerId || currentUserId || members[0]?.id || '');
+        setErrorMessage(null);
 
-      const selMap: Record<string, boolean> = {};
-      const amountsMap: Record<string, string> = {};
+        const selMap: Record<string, boolean> = {};
+        const amountsMap: Record<string, string> = {};
 
-      if (initialMultiPayers && initialMultiPayers.length > 0) {
-        const hasAnyPaid = initialMultiPayers.some((p) => p.amount > 0);
-        members.forEach((m) => {
-          const entry = initialMultiPayers.find((p) => p.userId === m.id);
-          if (entry && entry.amount > 0) {
+        if (initialMultiPayers && initialMultiPayers.length > 0) {
+          const hasAnyPaid = initialMultiPayers.some((p) => p.amount > 0);
+          members.forEach((m) => {
+            const entry = initialMultiPayers.find((p) => p.userId === m.id);
+            if (entry && entry.amount > 0) {
+              selMap[m.id] = true;
+              amountsMap[m.id] = String(entry.amount);
+            } else {
+              selMap[m.id] = !hasAnyPaid;
+              amountsMap[m.id] = '';
+            }
+          });
+        } else {
+          // By default, select all members in multiple mode
+          members.forEach((m) => {
             selMap[m.id] = true;
-            amountsMap[m.id] = String(entry.amount);
-          } else {
-            selMap[m.id] = !hasAnyPaid;
-            amountsMap[m.id] = '';
-          }
-        });
-      } else {
-        // By default, select all members in multiple mode
-        members.forEach((m) => {
-          selMap[m.id] = true;
-        });
-        if (initialPayerType === 'multiple') {
-          const primaryId = initialSinglePayerId || currentUserId || members[0]?.id;
-          if (primaryId && totalAmount > 0) {
-            amountsMap[primaryId] = totalAmount.toFixed(2);
+          });
+          if (initialPayerType === 'multiple') {
+            const primaryId = initialSinglePayerId || currentUserId || members[0]?.id;
+            if (primaryId && totalAmount > 0) {
+              amountsMap[primaryId] = totalAmount.toFixed(2);
+            }
           }
         }
+
+        setSelectedPayers(selMap);
+        setPayerAmounts(amountsMap);
+
+        const targetIdx = initialPayerType === 'multiple' ? 1 : 0;
+        tabUnderlineShared.value = targetIdx;
+
+        scrollTimer = setTimeout(() => {
+          horizontalScrollRef.current?.scrollTo({ x: targetIdx * width, animated: false });
+        }, 50);
       }
-
-      setSelectedPayers(selMap);
-      setPayerAmounts(amountsMap);
-
-      const targetIdx = initialPayerType === 'multiple' ? 1 : 0;
-      tabUnderlineShared.value = targetIdx;
-
-      setTimeout(() => {
-        horizontalScrollRef.current?.scrollTo({ x: targetIdx * width, animated: false });
-      }, 50);
+    } else {
+      hasInitializedRef.current = false;
     }
-  }, [visible, initialPayerType, initialSinglePayerId, initialMultiPayers, members, currentUserId, totalAmount, width]);
+
+    return () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+    };
+  }, [visible, initialPayerType, initialSinglePayerId, initialMultiPayers, members, currentUserId, totalAmount, width, tabUnderlineShared]);
 
   const selectedPayersCount = useMemo(
     () => members.filter((m) => selectedPayers[m.id]).length,
@@ -166,18 +177,15 @@ export function PayerSelectModal({
 
   const toggleSelectPayer = (userId: string) => {
     haptics.tap();
-    setSelectedPayers((prev) => {
-      const nextVal = !prev[userId];
-      const nextPayers = { ...prev, [userId]: nextVal };
-      if (!nextVal) {
-        setPayerAmounts((oldAmounts) => {
-          const nextAmounts = { ...oldAmounts };
-          delete nextAmounts[userId];
-          return nextAmounts;
-        });
-      }
-      return nextPayers;
-    });
+    const nextVal = !selectedPayers[userId];
+    setSelectedPayers((prev) => ({ ...prev, [userId]: nextVal }));
+    if (!nextVal) {
+      setPayerAmounts((oldAmounts) => {
+        const nextAmounts = { ...oldAmounts };
+        delete nextAmounts[userId];
+        return nextAmounts;
+      });
+    }
     setErrorMessage(null);
   };
 
@@ -291,12 +299,18 @@ export function PayerSelectModal({
       return;
     }
 
+    if (totalAmount <= 0) {
+      haptics.error();
+      setErrorMessage('Please enter an expense amount greater than 0 before selecting multiple payers.');
+      return;
+    }
+
     if (!isBalanced) {
       haptics.error();
       if (remaining > 0) {
-        setErrorMessage(`${currencySymbol}${remaining.toFixed(2)} left to allocate.`);
+        setErrorMessage(`${formatCurrency(remaining, { decimals: 2 })} left to allocate.`);
       } else {
-        setErrorMessage(`${currencySymbol}${Math.abs(remaining).toFixed(2)} over total expense amount.`);
+        setErrorMessage(`${formatCurrency(Math.abs(remaining), { decimals: 2 })} over total expense amount.`);
       }
       return;
     }
@@ -394,7 +408,7 @@ export function PayerSelectModal({
           >
             {/* Page 0: Single Person List */}
             <View style={{ width, flex: 1 }}>
-              <ScrollView
+              <KeyboardAwareScrollView
                 style={styles.verticalList}
                 contentContainerStyle={styles.verticalListContent}
                 showsVerticalScrollIndicator={false}
@@ -428,7 +442,7 @@ export function PayerSelectModal({
                           {isCurrentUser ? ' (You)' : ''}
                         </Text>
                         <Text style={styles.memberSubline}>
-                          {isSelected ? `Paid full ${currencySymbol}${totalAmount.toFixed(2)}` : 'Tap to select'}
+                          {isSelected ? `Paid full ${formatCurrency(totalAmount, { decimals: 2 })}` : 'Tap to select'}
                         </Text>
                       </View>
 
@@ -440,7 +454,7 @@ export function PayerSelectModal({
                     </TouchableOpacity>
                   );
                 })}
-              </ScrollView>
+              </KeyboardAwareScrollView>
             </View>
 
             {/* Page 1: Multiple People Matrix */}
@@ -458,7 +472,7 @@ export function PayerSelectModal({
 
                 <View style={styles.multiHelperRight}>
                   <Text style={styles.totalRequiredText}>
-                    Total: {currencySymbol}${totalAmount.toFixed(2)}
+                    Total: {formatCurrency(totalAmount, { decimals: 2 })}
                   </Text>
 
                   {/* All [✓] Quick Toggle for Payers */}
@@ -482,12 +496,13 @@ export function PayerSelectModal({
                 </View>
               </View>
 
-              <ScrollView
+              <KeyboardAwareScrollView
                 style={styles.verticalList}
                 contentContainerStyle={styles.verticalListContent}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 showsVerticalScrollIndicator={false}
+                bottomOffset={Platform.OS === 'ios' ? 70 : 80}
               >
                 {members.map((m) => {
                   const isSelected = !!selectedPayers[m.id];
@@ -599,7 +614,7 @@ export function PayerSelectModal({
                     </TouchableOpacity>
                   );
                 })}
-              </ScrollView>
+              </KeyboardAwareScrollView>
             </View>
           </ScrollView>
 
@@ -622,7 +637,7 @@ export function PayerSelectModal({
               <View style={styles.bottomStatRow}>
                 <View>
                   <Text style={styles.bottomMainStat}>
-                    {currencySymbol}{sumOfPaid.toFixed(2)} of {currencySymbol}{totalAmount.toFixed(2)}
+                    {formatCurrency(sumOfPaid, { decimals: 2 })} of {formatCurrency(totalAmount, { decimals: 2 })}
                   </Text>
                   {isBalanced ? (
                     <Text style={[styles.bottomSubStat, styles.textMint]}>
@@ -632,8 +647,8 @@ export function PayerSelectModal({
                     <TouchableOpacity onPress={handleAutoBalancePayer} activeOpacity={0.7}>
                       <Text style={[styles.bottomSubStat, styles.textWarning]}>
                         {remaining > 0
-                          ? `${currencySymbol}${remaining.toFixed(2)} left · Tap to balance`
-                          : `${currencySymbol}${Math.abs(remaining).toFixed(2)} over · Tap to balance`}
+                          ? `${formatCurrency(remaining, { decimals: 2 })} left · Tap to balance`
+                          : `${formatCurrency(Math.abs(remaining), { decimals: 2 })} over · Tap to balance`}
                       </Text>
                     </TouchableOpacity>
                   )}

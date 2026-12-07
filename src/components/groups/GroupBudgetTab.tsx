@@ -20,6 +20,7 @@ import {
 } from 'lucide-react-native';
 import { THEME } from '../../constants/theme';
 import { useAppTheme } from '../../contexts/theme.context';
+import { useCurrency } from '../../contexts/currency.context';
 import { GroupDetailData, GroupExpense } from '../../services/group.service';
 import { haptics } from '../../services/haptics.service';
 import {
@@ -27,7 +28,6 @@ import {
   GroupBudgetStats,
   CategorySpend,
   TopSpender,
-  CURRENCY_SYMBOL,
 } from '../../utils/budget-utils';
 import { MASTER_CATEGORY_ICONS, MASTER_CATEGORY_COLORS } from '../../utils/category-icons';
 import { SetBudgetModal } from './SetBudgetModal';
@@ -44,12 +44,13 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
   onBudgetUpdated,
 }) => {
   const { currentAccent } = useAppTheme();
+  const { currencySymbol } = useCurrency();
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [modalVisible, setModalVisible] = useState<boolean>(false);
 
   const stats: GroupBudgetStats = useMemo(() => {
-    return calculateGroupBudgetStats(group, expenses, selectedDate);
-  }, [group, expenses, selectedDate]);
+    return calculateGroupBudgetStats(group, expenses, selectedDate, currencySymbol);
+  }, [group, expenses, selectedDate, currencySymbol]);
 
   const isArchived = Boolean(group.archived || group.archivedAt);
 
@@ -252,7 +253,9 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                 </View>
 
                 <Text style={styles.daysLeftText}>
-                  {stats.daysRemaining} {stats.daysRemaining === 1 ? 'day' : 'days'} left in {stats.monthName}
+                  {stats.daysRemaining === 0
+                    ? `${stats.monthName} ended`
+                    : `${stats.daysRemaining} ${stats.daysRemaining === 1 ? 'day' : 'days'} left in ${stats.monthName}`}
                 </Text>
               </View>
 
@@ -269,11 +272,11 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                       stats.remainingBudget < 0 && styles.balanceAmountOverlimit,
                     ]}
                   >
-                    {CURRENCY_SYMBOL}{Math.abs(stats.remainingBudget).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    {currencySymbol}{Math.abs(stats.remainingBudget).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                   </Text>
 
                   <Text style={styles.balanceBudgetSubtext}>
-                    of {CURRENCY_SYMBOL}{stats.monthlyLimit.toLocaleString('en-IN')} budget
+                    of {currencySymbol}{stats.monthlyLimit.toLocaleString('en-IN')} budget
                   </Text>
                 </View>
               </View>
@@ -308,7 +311,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
               <View style={styles.ribbonCol}>
                 <Text style={styles.ribbonLabel}>Spent So Far</Text>
                 <Text style={styles.ribbonValue}>
-                  {CURRENCY_SYMBOL}{stats.totalSpentThisMonth.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  {currencySymbol}{stats.totalSpentThisMonth.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                 </Text>
               </View>
 
@@ -318,7 +321,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                 <Text style={styles.ribbonLabel}>Safe Daily Burn</Text>
                 <View style={styles.ribbonValueRow}>
                   <Text style={styles.ribbonValue}>
-                    {CURRENCY_SYMBOL}{stats.dailySafeLimit.toFixed(0)}
+                    {currencySymbol}{stats.dailySafeLimit.toFixed(0)}
                   </Text>
                   <Text style={styles.ribbonValueUnit}>/day</Text>
                 </View>
@@ -334,7 +337,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                     stats.projectedVariance > 0 && styles.ribbonValueWarning,
                   ]}
                 >
-                  {CURRENCY_SYMBOL}{stats.projectedMonthEndSpend.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  {currencySymbol}{stats.projectedMonthEndSpend.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                 </Text>
               </View>
             </View>
@@ -426,7 +429,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                         <View style={styles.categoryRight}>
                           {cat.allocatedLimit ? (
                             <Text style={styles.categoryCapText}>
-                              Cap: {CURRENCY_SYMBOL}{cat.allocatedLimit.toLocaleString('en-IN')}
+                              Cap: {currencySymbol}{cat.allocatedLimit.toLocaleString('en-IN')}
                             </Text>
                           ) : null}
 
@@ -437,7 +440,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                                 cat.isOverLimit && styles.categoryAmountOverLimit,
                               ]}
                             >
-                              {CURRENCY_SYMBOL}{cat.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                              {currencySymbol}{cat.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                             </Text>
                             <Text style={styles.categoryPercentText}>
                               {cat.percentageOfSpend.toFixed(0)}%
@@ -517,7 +520,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
 
                       <View style={styles.payerRight}>
                         <Text style={styles.payerAmount}>
-                          {CURRENCY_SYMBOL}{spender.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                          {currencySymbol}{spender.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                         </Text>
                         <Text style={styles.payerPercent}>
                           {spender.percentage.toFixed(0)}%

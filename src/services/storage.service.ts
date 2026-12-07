@@ -22,34 +22,52 @@ export const STORAGE_KEYS = {
   ACCENT_COLOR_PREFERENCE: 'splitit_pref_accent_color',
 } as const;
 
+const PRESERVED_ON_LOGOUT_PREFIXES = [
+  'splitit_pref_',
+  'splitit_demo_mode_dismissed_v1_',
+] as const;
+
+const PRESERVED_ON_LOGOUT_EXACT_KEYS = new Set<string>([
+  'splitit_cached_update_check',
+  'splitit_install_permission_guide_seen',
+]);
+
+export function shouldPreserveKeyOnLogout(key: string): boolean {
+  if (PRESERVED_ON_LOGOUT_EXACT_KEYS.has(key)) return true;
+  return PRESERVED_ON_LOGOUT_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+export function parseStoredValue<T>(raw: string): { value: T | null; expired: boolean; corrupted: boolean } {
+  try {
+    const parsed: CacheEnvelope<T> = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || parsed.data === undefined) {
+      return { value: parsed as unknown as T, expired: false, corrupted: false };
+    }
+    if (parsed.ttlMs && Date.now() - parsed.timestamp > parsed.ttlMs) {
+      return { value: null, expired: true, corrupted: false };
+    }
+    return { value: parsed.data, expired: false, corrupted: false };
+  } catch {
+    return { value: null, expired: false, corrupted: true };
+  }
+}
+
 export const storageService = {
   /**
    * Retrieve a typed item from persistent offline storage.
-   * Handles JSON parsing and optional TTL expiration.
+   * Handles JSON parsing, self-heals corrupted payloads, and enforces TTL expiration.
    */
   async getItem<T>(key: string): Promise<T | null> {
     try {
       const raw = await AsyncStorage.getItem(key);
       if (!raw) return null;
 
-      try {
-        const envelope: CacheEnvelope<T> = JSON.parse(raw);
-        if (!envelope || envelope.data === undefined) {
-          // Fallback for non-enveloped raw JSON
-          return envelope as unknown as T;
-        }
-
-        if (envelope.ttlMs && Date.now() - envelope.timestamp > envelope.ttlMs) {
-          // Expired in cache, remove silently
-          AsyncStorage.removeItem(key).catch(() => {});
-          return null;
-        }
-
-        return envelope.data;
-      } catch {
-        // Fallback for non-JSON unquoted plain strings (e.g. raw ID or legacy string)
-        return raw as unknown as T;
+      const parsed = parseStoredValue<T>(raw);
+      if (parsed.expired || parsed.corrupted) {
+        AsyncStorage.removeItem(key).catch(() => {});
+        return null;
       }
+      return parsed.value;
     } catch {
       return null;
     }
@@ -101,13 +119,13 @@ export const storageService = {
   /**
    * Complete clean sweep of all user-specific data from persistent offline storage.
    * Invoked on logout, account switch, or auth token invalidation.
-   * Wipes 100% of cached groups, expenses, settlements, balances, searches, and session artifacts.
-   * Safely preserves only hardware/device preferences (currency, haptics, theme, group sort).
+   * Wipes 100% of cached groups, expenses, settlements, balances, searches, AI chats, and session artifacts.
+   * Preserves device/hardware preferences, update flags, and user-scoped demo dismissal state.
    */
   async clearAllUserData(): Promise<void> {
     try {
       const allKeys = await AsyncStorage.getAllKeys();
-      const keysToRemove = allKeys.filter((k) => !k.startsWith('splitit_pref_'));
+      const keysToRemove = allKeys.filter((k) => !shouldPreserveKeyOnLogout(k));
 
       if (keysToRemove.length > 0) {
         try {

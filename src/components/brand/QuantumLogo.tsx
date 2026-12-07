@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, Text, Image, StyleSheet, ImageStyle, TextStyle, ViewStyle, StyleProp } from 'react-native';
+import { View, ViewStyle, StyleProp } from 'react-native';
 import Svg, { Path, Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
 import Animated, {
   useSharedValue,
@@ -9,7 +9,6 @@ import Animated, {
   Easing,
   cancelAnimation,
 } from 'react-native-reanimated';
-import { THEME } from '../../constants/theme';
 import { useAppTheme } from '../../contexts/theme.context';
 
 export interface QuantumLogoProps {
@@ -189,74 +188,7 @@ export function QuantumSpinner({
   );
 }
 
-export const AppSpinner = QuantumSpinner;
-
-/**
- * SplitIt Branded Wordmark (Logo + "SplitIt" Typography)
- */
-export function BrandWordmark({
-  size = 32,
-  textSize = 22,
-  showTagline = false,
-  style,
-}: {
-  size?: number;
-  textSize?: number;
-  showTagline?: boolean;
-  style?: StyleProp<ViewStyle>;
-}) {
-  return (
-    <View style={[styles.wordmarkRow, style]}>
-      <QuantumLogo size={size} />
-      <View style={styles.textColumn}>
-        <Text style={[styles.wordmarkTitle, { fontSize: textSize }]}>SplitIt</Text>
-        {showTagline && <Text style={styles.wordmarkTagline}>Shared expenses, settled simply</Text>}
-      </View>
-    </View>
-  );
-}
-
-/**
- * SplitIt Official High-Resolution Brand Icon (Raster fallback)
- * Uses the newly generated vibrant teal 512px raster asset.
- */
-export function BrandLogoImage({
-  size = 40,
-  style,
-}: {
-  size?: number;
-  style?: StyleProp<ImageStyle>;
-}) {
-  return (
-    <Image
-      source={require('../../../assets/brand/logo-512.png')}
-      style={[{ width: size, height: size, resizeMode: 'contain' }, style]}
-    />
-  );
-}
-
 /**
  * Circular brand emblem badge image for embedding inside UPI QR codes
  */
 export const BRAND_QR_BADGE = require('../../../assets/brand/logo-badge.png');
-
-const styles = StyleSheet.create({
-  wordmarkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  textColumn: {
-    justifyContent: 'center',
-  },
-  wordmarkTitle: {
-    fontWeight: '900',
-    color: THEME.colors.text,
-    letterSpacing: -0.6,
-  },
-  wordmarkTagline: {
-    fontSize: 11,
-    color: THEME.colors.textSecondary,
-    marginTop: 1,
-  },
-});

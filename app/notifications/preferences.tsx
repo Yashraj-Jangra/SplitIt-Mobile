@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Switch,
   Platform,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -76,9 +77,16 @@ export default function NotificationPreferencesScreen() {
   }, []);
 
   const triggerSave = async (updated: UserNotificationPreferences) => {
+    const previous = prefs;
     setPrefs(updated);
     haptics.toggleSwitch();
-    await notificationService.updatePreferences(updated);
+    const ok = await notificationService.updatePreferences(updated);
+    if (!ok) {
+      setPrefs(previous);
+      haptics.error();
+      Alert.alert('Save Failed', 'Could not update notification preferences. Please check your connection and try again.');
+      return;
+    }
     setSavedBanner(true);
     setTimeout(() => setSavedBanner(false), 2000);
   };

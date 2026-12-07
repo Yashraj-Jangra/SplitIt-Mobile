@@ -1,34 +1,53 @@
-import React, { useEffect, useRef } from 'react';
-import { View, StyleSheet, Animated } from 'react-native';
+import React, { useEffect } from 'react';
+import { View, StyleSheet } from 'react-native';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withRepeat,
+  withTiming,
+  cancelAnimation,
+  useReducedMotion,
+  Easing,
+} from 'react-native-reanimated';
 import { THEME } from '../../constants/theme';
 
-export function useSkeletonPulse() {
-  const pulseAnim = useRef(new Animated.Value(0.35)).current;
+const SKELETON_MIN_OPACITY = 0.35;
+const SKELETON_MAX_OPACITY = 0.8;
+const SKELETON_STATIC_OPACITY = 0.55;
+const SKELETON_PULSE_DURATION_MS = 750;
+
+export function useSkeletonPulseStyle() {
+  const reducedMotion = useReducedMotion();
+  const opacity = useSharedValue(reducedMotion ? SKELETON_STATIC_OPACITY : SKELETON_MIN_OPACITY);
 
   useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 0.8,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0.35,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulseAnim]);
+    if (reducedMotion) {
+      cancelAnimation(opacity);
+      opacity.value = SKELETON_STATIC_OPACITY;
+      return;
+    }
 
-  return pulseAnim;
+    opacity.value = withRepeat(
+      withTiming(SKELETON_MAX_OPACITY, {
+        duration: SKELETON_PULSE_DURATION_MS,
+        easing: Easing.inOut(Easing.quad),
+      }),
+      -1,
+      true
+    );
+
+    return () => {
+      cancelAnimation(opacity);
+    };
+  }, [opacity, reducedMotion]);
+
+  return useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
 }
 
-export function ExpensesTabSkeleton({ count = 4 }: { count?: number }) {
-  const pulse = useSkeletonPulse();
+export const ExpensesTabSkeleton = React.memo(function ExpensesTabSkeleton({ count = 4 }: { count?: number }) {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.ledgerStream}>
@@ -36,31 +55,31 @@ export function ExpensesTabSkeleton({ count = 4 }: { count?: number }) {
         const isLast = index === count - 1;
         return (
           <View key={index} style={[styles.ledgerRow, !isLast && styles.rowBorder]}>
-            <Animated.View style={[styles.categoryGlyph, { opacity: pulse }]} />
+            <Animated.View style={[styles.categoryGlyph, pulseStyle]} />
             <View style={styles.ledgerDetails}>
-              <Animated.View style={[styles.titleLine, { opacity: pulse }]} />
-              <Animated.View style={[styles.subLine, { opacity: pulse }]} />
+              <Animated.View style={[styles.titleLine, pulseStyle]} />
+              <Animated.View style={[styles.subLine, pulseStyle]} />
             </View>
             <View style={styles.impactCol}>
-              <Animated.View style={[styles.amountLine, { opacity: pulse }]} />
-              <Animated.View style={[styles.impactBadgeLine, { opacity: pulse }]} />
+              <Animated.View style={[styles.amountLine, pulseStyle]} />
+              <Animated.View style={[styles.impactBadgeLine, pulseStyle]} />
             </View>
           </View>
         );
       })}
     </View>
   );
-}
+});
 
-export function BalancesTabSkeleton() {
-  const pulse = useSkeletonPulse();
+export const BalancesTabSkeleton = React.memo(function BalancesTabSkeleton() {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.tabSectionGap}>
       {/* Header Row Skeleton with Switch */}
       <View style={styles.balancesHeaderSkeleton}>
-        <Animated.View style={[styles.balancesTitleSkeleton, { opacity: pulse }]} />
-        <Animated.View style={[styles.switchSkeleton, { opacity: pulse }]} />
+        <Animated.View style={[styles.balancesTitleSkeleton, pulseStyle]} />
+        <Animated.View style={[styles.switchSkeleton, pulseStyle]} />
       </View>
 
       {/* Member Balances Rows Skeleton */}
@@ -71,47 +90,48 @@ export function BalancesTabSkeleton() {
             style={[styles.balanceMemberRowSkeleton, idx < 4 && styles.balanceRowBorderSkeleton]}
           >
             <View style={styles.balanceMemberLeftSkeleton}>
-              <Animated.View style={[styles.avatarCircle, { opacity: pulse }]} />
-              <Animated.View style={[styles.standingNameLine, { opacity: pulse }]} />
+              <Animated.View style={[styles.avatarCircle, pulseStyle]} />
+              <Animated.View style={[styles.standingNameLine, pulseStyle]} />
             </View>
-            <Animated.View style={[styles.standingAmountLine, { opacity: pulse }]} />
+            <Animated.View style={[styles.standingAmountLine, pulseStyle]} />
           </View>
         ))}
       </View>
     </View>
   );
-}
+});
 
-export function BudgetTabSkeleton() {
-  const pulse = useSkeletonPulse();
+export const BudgetTabSkeleton = React.memo(function BudgetTabSkeleton() {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.tabSectionGap}>
       {/* Pacing Ring Card */}
       <View style={styles.budgetCard}>
         <View style={styles.ringPlaceholder}>
-          <Animated.View style={[styles.ringInnerContent, { opacity: pulse }]}>
+          <Animated.View style={[styles.ringInnerContent, pulseStyle]}>
             <View style={styles.ringPercentLine} />
             <View style={styles.ringSubLine} />
           </Animated.View>
         </View>
-        <Animated.View style={[styles.allowancePillLine, { opacity: pulse }]} />
+        <Animated.View style={[styles.allowancePillLine, pulseStyle]} />
       </View>
 
       {/* Category Allocations Card */}
       <View style={styles.categoryAllocationsCard}>
-        <Animated.View style={[styles.sectionTitleLine, { opacity: pulse }]} />
+        <Animated.View style={[styles.sectionTitleLine, pulseStyle]} />
         {[1, 2, 3].map((idx) => (
           <View key={idx} style={styles.catRow}>
             <View style={styles.catLabelRow}>
-              <Animated.View style={[styles.catNameLine, { opacity: pulse }]} />
-              <Animated.View style={[styles.catNumbersLine, { opacity: pulse }]} />
+              <Animated.View style={[styles.catNameLine, pulseStyle]} />
+              <Animated.View style={[styles.catNumbersLine, pulseStyle]} />
             </View>
             <View style={styles.catBarBackground}>
               <Animated.View
                 style={[
                   styles.catBarFill,
-                  { width: `${40 + idx * 20}%`, opacity: pulse },
+                  { width: `${40 + idx * 20}%` },
+                  pulseStyle,
                 ]}
               />
             </View>
@@ -120,10 +140,10 @@ export function BudgetTabSkeleton() {
       </View>
     </View>
   );
-}
+});
 
-export function ActivityTabSkeleton() {
-  const pulse = useSkeletonPulse();
+export const ActivityTabSkeleton = React.memo(function ActivityTabSkeleton() {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.activityList}>
@@ -131,20 +151,20 @@ export function ActivityTabSkeleton() {
         const isLast = idx === 4;
         return (
           <View key={idx} style={[styles.activityRow, !isLast && styles.rowBorder]}>
-            <Animated.View style={[styles.activityIconCircle, { opacity: pulse }]} />
+            <Animated.View style={[styles.activityIconCircle, pulseStyle]} />
             <View style={styles.activityTextCol}>
-              <Animated.View style={[styles.activityEventLine, { opacity: pulse }]} />
-              <Animated.View style={[styles.activityTimeLine, { opacity: pulse }]} />
+              <Animated.View style={[styles.activityEventLine, pulseStyle]} />
+              <Animated.View style={[styles.activityTimeLine, pulseStyle]} />
             </View>
           </View>
         );
       })}
     </View>
   );
-}
+});
 
-export function ActivityRowSkeleton({ count = 2 }: { count?: number }) {
-  const pulse = useSkeletonPulse();
+export const ActivityRowSkeleton = React.memo(function ActivityRowSkeleton({ count = 2 }: { count?: number }) {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.activityList}>
@@ -152,45 +172,46 @@ export function ActivityRowSkeleton({ count = 2 }: { count?: number }) {
         const isLast = idx === count - 1;
         return (
           <View key={idx} style={[styles.activityRow, !isLast && styles.rowBorder]}>
-            <Animated.View style={[styles.activityIconCircle, { opacity: pulse }]} />
+            <Animated.View style={[styles.activityIconCircle, pulseStyle]} />
             <View style={styles.activityTextCol}>
-              <Animated.View style={[styles.activityEventLine, { opacity: pulse }]} />
-              <Animated.View style={[styles.activityTimeLine, { opacity: pulse }]} />
+              <Animated.View style={[styles.activityEventLine, pulseStyle]} />
+              <Animated.View style={[styles.activityTimeLine, pulseStyle]} />
             </View>
           </View>
         );
       })}
     </View>
   );
-}
+});
 
-export function AnalysisTabSkeleton() {
-  const pulse = useSkeletonPulse();
+export const AnalysisTabSkeleton = React.memo(function AnalysisTabSkeleton() {
+  const pulseStyle = useSkeletonPulseStyle();
 
   return (
     <View style={styles.tabSectionGap}>
       <View style={styles.analysisKpiRow}>
         {[1, 2, 3].map((idx) => (
           <View key={idx} style={styles.analysisKpiCard}>
-            <Animated.View style={[styles.kpiLabelLine, { opacity: pulse }]} />
-            <Animated.View style={[styles.kpiValueLine, { opacity: pulse }]} />
+            <Animated.View style={[styles.kpiLabelLine, pulseStyle]} />
+            <Animated.View style={[styles.kpiValueLine, pulseStyle]} />
           </View>
         ))}
       </View>
 
       <View style={styles.categoryAllocationsCard}>
-        <Animated.View style={[styles.sectionTitleLine, { opacity: pulse }]} />
+        <Animated.View style={[styles.sectionTitleLine, pulseStyle]} />
         {[1, 2, 3].map((idx) => (
           <View key={idx} style={styles.catRow}>
             <View style={styles.catLabelRow}>
-              <Animated.View style={[styles.catNameLine, { opacity: pulse }]} />
-              <Animated.View style={[styles.catNumbersLine, { opacity: pulse }]} />
+              <Animated.View style={[styles.catNameLine, pulseStyle]} />
+              <Animated.View style={[styles.catNumbersLine, pulseStyle]} />
             </View>
             <View style={styles.catBarBackground}>
               <Animated.View
                 style={[
                   styles.catBarFill,
-                  { width: `${65 - idx * 15}%`, opacity: pulse },
+                  { width: `${65 - idx * 15}%` },
+                  pulseStyle,
                 ]}
               />
             </View>
@@ -199,14 +220,14 @@ export function AnalysisTabSkeleton() {
       </View>
     </View>
   );
-}
+});
 
-export function GroupTabSkeleton({
+export const GroupTabSkeleton = React.memo(function GroupTabSkeleton({
   tab,
 }: {
   tab: 'expenses' | 'balances' | 'budget' | 'activity' | 'analysis';
 }) {
-  const pulse = useSkeletonPulse();
+  const pulseStyle = useSkeletonPulseStyle();
 
   switch (tab) {
     case 'expenses':
@@ -220,8 +241,8 @@ export function GroupTabSkeleton({
         <View style={styles.tabSectionGap}>
           <View style={styles.activityFilterBarSkeleton}>
             <View style={styles.activityTitleRow}>
-              <Animated.View style={[styles.iconSquareSmall, { opacity: pulse }]} />
-              <Animated.View style={[styles.activityTitleLine, { opacity: pulse }]} />
+              <Animated.View style={[styles.iconSquareSmall, pulseStyle]} />
+              <Animated.View style={[styles.activityTitleLine, pulseStyle]} />
             </View>
           </View>
           <View style={styles.activityCard}>
@@ -234,7 +255,7 @@ export function GroupTabSkeleton({
     default:
       return <ExpensesTabSkeleton count={4} />;
   }
-}
+});
 
 const styles = StyleSheet.create({
   tabSectionGap: {

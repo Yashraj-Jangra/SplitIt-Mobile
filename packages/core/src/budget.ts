@@ -1,5 +1,4 @@
 import { CURRENCY_SYMBOL } from './constants';
-import { getFullName } from './names';
 import type { GroupBudgetLike } from './diffs';
 
 export interface CategoryDiff {

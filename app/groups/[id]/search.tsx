@@ -89,7 +89,7 @@ export default function GroupSearchScreen() {
 
   const { user } = useAuth();
   const { formatCurrency } = useCurrency();
-  const currentUserId = user?.id || 'u1';
+  const currentUserId = user?.id || '';
 
   const inMem = groupService.getInMemoryGroupDetail(targetId);
   const [group, setGroup] = useState<GroupDetailData | null>(() => inMem);
