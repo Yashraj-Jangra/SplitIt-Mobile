@@ -4,6 +4,33 @@ All notable changes to the SplitIt Mobile application are documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.5] - 2026-12-07
+
+### 🛡️ Reliability, Auth & Sync Hardening
+- **Unified API Headers & Session Expiry Handling (`src/services/api-headers.ts`, `src/services/auth.service.ts`, `src/contexts/auth.context.tsx`)**:
+  - Standardized authenticated headers and upload guards across settlement, expense, AI, and notification services, removing placeholder session tokens and adding debounced HTTP 401 `auth_expired` event handling.
+  - Fixed `AuthProvider` memoization, epoch-guarded `refreshUser` deduplication, logout preference flag preservation, and self-healing corrupt storage reads (`storage.service.ts`).
+- **Honest Offline & Mutation Error Handling**:
+  - Removed fake success responses and mock fallbacks across group mutations, settlement updates, support tickets, notification mutations, AI offline replies, and account deletion.
+  - Added incremental SSE chunk buffering in `ai.service.ts`, preserved local comment metadata across expense edits and refreshes, and deduplicated concurrent group/expense fetches while retaining cached balances during partial outages.
+
+### 🧮 Split Math, Budgets & Validation Precision
+- **Core Split & History Accuracy (`packages/core/src/split.ts`, `packages/core/src/categories.ts`, `packages/core/src/history.ts`)**:
+  - Replaced `O(pennies)` reconciliation loop with `O(n log n)` largest-remainder allocation, fixed canonical equal-partition detection, escaped category keyword regexes, and fixed 1-paisa diff formatting precision in edit logs.
+  - Updated split and payer modals (`SplitOptionsModal.tsx`, `PayerSelectModal.tsx`) for state reset hygiene, multi-member delta auto-balancing, equal/shares row-tap toggling, and strict zero-amount guards.
+- **Budgets & Dates (`src/utils/date-utils.ts`, `src/utils/budget-utils.ts`, `src/components/groups/GroupBudgetTab.tsx`)**:
+  - Extracted safe local-day date parsing and ISO week bucketing, wired live currency symbols into budget comparisons, and enforced local-day calendar bounds across date pickers.
+
+### 🎨 UI Polish, Performance & Platform Compatibility
+- **Navigation, Layout & Gestures**:
+  - Replaced camera scanner with native picker and optical prompt harmonization, eliminated bottom dead space in calendar sheets and `BottomSheetModal`, disabled default keyboard auto-focus when editing expenses, and unified Home ledger navigation accents.
+  - Fixed `GroupHistoryTab` swipe height/scroll clipping, divless settlement audit log formatting, Rules-of-Hooks order in `DonutChart` and `GroupHistoryTab`, chart gradient/X-axis/scrub flicker (`SpendingTimelineChart`, `BalanceHistoryGraph`), `OfflineBanner` timer cleanup, and `ErrorBoundary` contrast.
+- **Android & Performance Enhancements**:
+  - Declared UPI intent `<queries>` schemes in Android config plugins and guarded `launchUpiPayment`, `useSafeBack`, and `ExpoHaptics` promises; removed unused `RECORD_AUDIO` permission.
+  - Memoized `NetworkProvider`, `AiMarkdownView`, and `CategoryIcon`, migrated skeleton loaders to Reanimated with Reduce Motion support, and removed unused components and orphaned assets.
+
+---
+
 ## [1.3.4] - 2026-11-20
 
 ### 📷 Flagship Optical Receipt Camera & Vision Studio

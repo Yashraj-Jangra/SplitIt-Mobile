@@ -1,5 +1,23 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Milestone v1.3.5 (Build 11) Release Preparation & Sync** 📌 🚀 🛡️ ✨ ✅:
+  - **Working-Tree Cleanup & Split Modal Fix**:
+    - Restored 15 stale out-of-band modified files back to clean `HEAD` (`12` whitespace/CRLF-only diffs plus reverted/broken edits in [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/%5Bid%5D.tsx), [`app/support/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/new.tsx), and [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx)).
+    - Fixed [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) (`fcd51d6`) so row taps in `Equally` and `By shares` modes toggle membership instead of setting `focusedUserId`, and removed unused imports/locals.
+  - **Version Manifests Synchronized to 1.3.5 (Build 11)**:
+    - `package.json`: `"version": "1.3.5"`
+    - `app.json`: `"version": "1.3.5"`, `"versionCode": 11`, `"buildNumber": "11"`
+    - `src/services/update.service.ts`: fallback `'1.3.5'` and `'11'`
+    - `app/support/new.tsx`: diagnostics fallback `'1.3.5'`
+    - `.github/workflows/build-ios.yml`: `SplitIt-v1.3.5.ipa` / `SplitIt-v1.3.5-iOS-IPA`
+    - `CHANGELOG.md`: Added `[1.3.5] - 2026-12-07` summary of fixes, auth/sync hardening, and split/math improvements.
+  - **Quality Gates**:
+    - `node node_modules/typescript/bin/tsc --noEmit -p packages/core/tsconfig.json`: passed (exit `0`).
+    - `node node_modules/typescript/bin/tsc --noEmit`: passed (exit `0`).
+    - 11/11 scratch verification suites (`verify-ai-sse.ts`, `verify-auth-headers.ts`, `verify-budget-utils.ts`, `verify-core-cat-history.ts`, `verify-core-split.ts`, `verify-date-bounds.ts`, `verify-date-utils.ts`, `verify-expense-normalize.ts`, `verify-notification-routes.ts`, `verify-storage.ts`, `verify-swr-dedup.ts`): passed.
+  - **Planned Next**:
+    - Merge `dev -> main` PR and run EAS/Android release binary build + physical-device verification (UPI intents, APK self-update), then add `RELEASE.md` binary size & SHA256 once built.
+
 - **Repository-Wide Bug, Security, Performance & Cleanup Audit Sweep** 🐛 🛡️ ⚡ 🧹 ✅:
   - **What was completed (atomic commits on `dev`, `c5780b0`..`736b523`)**:
     - **React Hooks, Auth & Routing Safety**: Fixed `AuthProvider` memoization & epoch/in-flight `refreshUser` dedup (`c5780b0`), moved hooks above early returns in [`DonutChart.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/charts/DonutChart.tsx) (`4f52b3d`) and [`GroupHistoryTab.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/groups/GroupHistoryTab.tsx) (`765a6ef`), extracted safe date parsing & ISO week bucketing in [`date-utils.ts`](file:///d:/Projects/SplitIt-Mobile/src/utils/date-utils.ts) (`530be3a`), fixed `monthly_summary` routing and internal route allowlisting in [`notification-routes.ts`](file:///d:/Projects/SplitIt-Mobile/src/utils/notification-routes.ts) (`2acd911`), and preserved onboarding/update prefs + self-healed corrupt JSON in [`storage.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/storage.service.ts) (`cdd4ad4`).
