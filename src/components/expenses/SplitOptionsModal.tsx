@@ -29,8 +29,6 @@ import {
   calculateEqualPercentages,
   calculateEqualAmounts,
   calculateSplitPercentages,
-  calculateSharesPercentages,
-  calculateAmountsPercentages,
   SplitType,
 } from '@splitit/core';
 import { THEME } from '../../constants/theme';
@@ -582,9 +580,6 @@ export function SplitOptionsModal({
             style={styles.horizontalScroll}
           >
             {MODES.map((mode) => {
-              const perShareAmount = totalShares > 0 ? totalAmount / totalShares : 0;
-              const equalShare = selectedCount > 0 ? totalAmount / selectedCount : 0;
-
               return (
                 <View key={mode.type} style={{ width, flex: 1 }}>
                   <KeyboardAwareScrollView
@@ -645,7 +640,7 @@ export function SplitOptionsModal({
                             !isSelected && styles.participantRowUnselected,
                           ]}
                           onPress={() => {
-                            if (isSelected) {
+                            if (isSelected && (mode.type === 'unequally' || mode.type === 'by_percentage')) {
                               setFocusedUserId(p.id);
                             } else {
                               toggleSelectMember(p.id);
