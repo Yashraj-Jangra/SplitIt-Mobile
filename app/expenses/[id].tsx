@@ -142,7 +142,7 @@ export default function ExpenseDetailScreen() {
     }
   }, [user?.id]);
 
-  const currentUserId = user?.id || cachedUserId || 'u1';
+  const currentUserId = user?.id || cachedUserId || '';
 
   // Receipt Modal State
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);

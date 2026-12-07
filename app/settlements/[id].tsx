@@ -129,7 +129,7 @@ export default function SettlementDetailScreen() {
     }
   }, [user?.id]);
 
-  const currentUserId = user?.id || cachedUserId || 'u1';
+  const currentUserId = user?.id || cachedUserId || '';
 
   const fetchSettlement = useCallback(async () => {
     try {

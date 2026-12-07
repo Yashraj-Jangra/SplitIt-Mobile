@@ -305,11 +305,11 @@ export default function NewExpenseModal() {
   const [isDefaultGroupChecked, setIsDefaultGroupChecked] = useState(false);
 
   // Current User State
-  const [currentUserId, setCurrentUserId] = useState<string>('u1');
+  const [currentUserId, setCurrentUserId] = useState<string>('');
 
   // Payer & Split Mode State
   const [payerType, setPayerType] = useState<'single' | 'multiple'>('single');
-  const [singlePayerId, setSinglePayerId] = useState<string>('u1');
+  const [singlePayerId, setSinglePayerId] = useState<string>('');
   const [multiPayers, setMultiPayers] = useState<MultiPayerEntry[]>([]);
   const [splitMode, setSplitMode] = useState<SplitType>('equally');
 
@@ -392,10 +392,10 @@ export default function NewExpenseModal() {
     const init = async () => {
       try {
         const user = await authService.getCachedUser();
-        const curId = user?.id || 'u1';
+        const curId = user?.id || '';
         if (isMounted) {
           setCurrentUserId(curId);
-          setSinglePayerId(curId);
+          setSinglePayerId((prev) => prev || curId);
         }
 
         // Fast in-memory preview (0ms)
