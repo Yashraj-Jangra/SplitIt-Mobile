@@ -1,5 +1,5 @@
 import type { GroupExpense, GroupBudget } from '../services/group.service';
-import { getActiveCurrencySymbol } from '../contexts/currency.context';
+import { getActiveCurrencySymbol, formatCurrencyAmount } from '../contexts/currency.context';
 import { parseExpenseDisplayDate } from './date-utils';
 
 export const getCurrencySymbol = () => getActiveCurrencySymbol();
@@ -11,6 +11,7 @@ export interface CategorySpend {
   amount: number;
   percentageOfSpend: number;
   percentageOfBudget: number;
+  percentageOfCap?: number;
   allocatedLimit?: number;
   isOverLimit: boolean;
   expenseCount: number;
@@ -40,6 +41,9 @@ export interface GroupBudgetStats {
   monthName: string;
   year: number;
   monthIndex: number; // 0-11
+  isFutureMonth: boolean;
+  isCurrentMonth: boolean;
+  isPastMonth: boolean;
 
   // Spend stats
   totalSpentThisMonth: number;
@@ -123,17 +127,19 @@ export function calculateGroupBudgetStats(
   const remainingBudget = monthlyLimit - totalSpentThisMonth;
   const percentageUsed = monthlyLimit > 0 ? (totalSpentThisMonth / monthlyLimit) * 100 : 0;
 
-  // Status classification
+  // Status classification (respects user-selected alertThresholds when present)
   let status: BudgetStatus = 'no_budget';
   if (isEnabled) {
-    const thresholdCaution = budget?.alertThresholds?.[0] ?? 75;
-    const thresholdWarning = budget?.alertThresholds?.[1] ?? 90;
+    const hasConfiguredThresholds = Array.isArray(budget?.alertThresholds);
+    const activeThresholds = hasConfiguredThresholds
+      ? budget!.alertThresholds!
+      : [75, 90, 100];
 
-    if (percentageUsed >= 100) {
+    if (totalSpentThisMonth > monthlyLimit || (activeThresholds.includes(100) && percentageUsed >= 100)) {
       status = 'overbudget';
-    } else if (percentageUsed >= thresholdWarning) {
+    } else if (activeThresholds.includes(90) && percentageUsed >= 90) {
       status = 'warning';
-    } else if (percentageUsed >= thresholdCaution) {
+    } else if (activeThresholds.includes(75) && percentageUsed >= 75) {
       status = 'caution';
     } else {
       status = 'healthy';
@@ -180,19 +186,54 @@ export function calculateGroupBudgetStats(
     .map(([category, { amount, count }]) => {
       const allocatedLimit =
         budget?.categoryLimits?.[category] ??
-        (category === 'Uncategorized' ? budget?.categoryLimits?.['Other'] : undefined);
+        (category === 'Uncategorized'
+          ? budget?.categoryLimits?.['Other']
+          : category === 'Other'
+          ? budget?.categoryLimits?.['Uncategorized']
+          : undefined);
       const isOverLimit = !!(allocatedLimit && allocatedLimit > 0 && amount > allocatedLimit);
+      const percentageOfCap =
+        allocatedLimit && allocatedLimit > 0 ? (amount / allocatedLimit) * 100 : undefined;
       return {
         category,
         amount,
         expenseCount: count,
         percentageOfSpend: totalSpentThisMonth > 0 ? (amount / totalSpentThisMonth) * 100 : 0,
         percentageOfBudget: monthlyLimit > 0 ? (amount / monthlyLimit) * 100 : 0,
+        percentageOfCap,
         allocatedLimit,
         isOverLimit,
       };
     })
     .sort((a, b) => b.amount - a.amount);
+
+  // Ensure capped categories with ₹0 spend are still tracked and visible
+  if (isEnabled && budget?.categoryLimits) {
+    const representedCategories = new Set(categoryBreakdowns.map((c) => c.category));
+    const zeroSpendCapped: CategorySpend[] = [];
+    Object.entries(budget.categoryLimits).forEach(([catKey, rawCap]) => {
+      const limit = Number(rawCap || 0);
+      if (limit <= 0) return;
+      const isCovered =
+        representedCategories.has(catKey) ||
+        (catKey === 'Other' && representedCategories.has('Uncategorized')) ||
+        (catKey === 'Uncategorized' && representedCategories.has('Other'));
+      if (isCovered) return;
+      representedCategories.add(catKey);
+      zeroSpendCapped.push({
+        category: catKey,
+        amount: 0,
+        expenseCount: 0,
+        percentageOfSpend: 0,
+        percentageOfBudget: 0,
+        percentageOfCap: 0,
+        allocatedLimit: limit,
+        isOverLimit: false,
+      });
+    });
+    zeroSpendCapped.sort((a, b) => (b.allocatedLimit || 0) - (a.allocatedLimit || 0));
+    categoryBreakdowns.push(...zeroSpendCapped);
+  }
 
   // Top Spenders (based on payers)
   const spendersMap: Record<string, { name: string; avatarUrl?: string; amount: number }> = {};
@@ -235,6 +276,8 @@ export function calculateGroupBudgetStats(
   // Generate Smart Suggestions
   const suggestions = generateSmartSuggestions({
     isEnabled,
+    isFutureMonth,
+    daysInMonth,
     monthlyLimit,
     totalSpentThisMonth,
     remainingBudget,
@@ -259,6 +302,9 @@ export function calculateGroupBudgetStats(
     monthName,
     year: targetYear,
     monthIndex: targetMonth,
+    isFutureMonth,
+    isCurrentMonth,
+    isPastMonth,
     totalSpentThisMonth,
     remainingBudget,
     percentageUsed,
@@ -283,6 +329,8 @@ export function calculateGroupBudgetStats(
  */
 export function generateSmartSuggestions(params: {
   isEnabled: boolean;
+  isFutureMonth?: boolean;
+  daysInMonth?: number;
   monthlyLimit: number;
   totalSpentThisMonth: number;
   remainingBudget: number;
@@ -301,6 +349,7 @@ export function generateSmartSuggestions(params: {
 }): SmartSuggestion[] {
   const list: SmartSuggestion[] = [];
   const sym = params.currencySymbol || getActiveCurrencySymbol();
+  const fmtInt = (val: number) => formatCurrencyAmount(val, sym, { decimals: 0 });
 
   if (!params.isEnabled) {
     list.push({
@@ -320,10 +369,25 @@ export function generateSmartSuggestions(params: {
     list.push({
       id: 'overbudget-alert',
       type: 'danger',
-      title: `Over Budget by ${sym}${overAmount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`,
-      description: `The group has exceeded the ${params.monthName} limit of ${sym}${params.monthlyLimit.toLocaleString('en-IN')}. Consider postponing non-essential shared expenses or revising the limit.`,
+      title: `Over Budget by ${fmtInt(overAmount)}`,
+      description: `The group has exceeded the ${params.monthName} limit of ${fmtInt(params.monthlyLimit)}. Consider postponing non-essential shared expenses or revising the limit.`,
       icon: 'TrendingDown',
       tag: 'Critical Alert',
+    });
+  }
+  // Future month guard: do not report surplus or daily burn illusions before month begins
+  else if (params.isFutureMonth) {
+    const perDayTarget =
+      params.daysInMonth && params.daysInMonth > 0
+        ? params.monthlyLimit / params.daysInMonth
+        : params.dailySafeLimit;
+    list.push({
+      id: 'upcoming-month-budget',
+      type: 'info',
+      title: `${params.monthName} Budget Ready (${fmtInt(params.monthlyLimit)})`,
+      description: `Tracking begins on day 1 of ${params.monthName} with a target pace of ~${fmtInt(perDayTarget)}/day.`,
+      icon: 'ShieldCheck',
+      tag: 'Upcoming',
     });
   }
   // 2. High Burn Rate / Predicted Exhaustion
@@ -332,37 +396,37 @@ export function generateSmartSuggestions(params: {
       id: 'exhaustion-warning',
       type: 'warning',
       title: `Budget Projected to Run Out by Day ${params.predictedExhaustionDay}`,
-      description: `At the current spending velocity of ${sym}${params.averageDailySpend.toFixed(0)}/day, the group will exhaust its budget before the end of the month.`,
+      description: `At the current spending velocity of ${fmtInt(params.averageDailySpend)}/day, the group will exhaust its budget before the end of the month.`,
       icon: 'TrendingDown',
       tag: 'Pacing Warning',
     });
   }
-  // 3. Healthy Pacing / Projected Surplus (active/future months only)
+  // 3. Healthy Pacing / Projected Surplus (active current month only)
   else if (params.daysRemaining > 0 && params.status === 'healthy' && params.projectedVariance < 0) {
     const projectedSavings = Math.abs(params.projectedVariance);
     list.push({
       id: 'healthy-pacing',
       type: 'success',
-      title: `On Track for ${sym}${projectedSavings.toLocaleString('en-IN', { maximumFractionDigits: 0 })} Surplus`,
-      description: `Excellent pace! At current velocity, the group will finish ${params.monthName} well under budget with ~${sym}${projectedSavings.toLocaleString('en-IN', { maximumFractionDigits: 0 })} remaining.`,
+      title: `On Track for ${fmtInt(projectedSavings)} Surplus`,
+      description: `Excellent pace! At current velocity, the group will finish ${params.monthName} well under budget with ~${fmtInt(projectedSavings)} remaining.`,
       icon: 'TrendingUp',
       tag: 'On Track',
     });
   }
 
-  // 4. Safe Daily Allowance Guidance
-  if (params.remainingBudget > 0 && params.daysRemaining > 0) {
+  // 4. Safe Daily Allowance Guidance (active current month only)
+  if (!params.isFutureMonth && params.remainingBudget > 0 && params.daysRemaining > 0) {
     list.push({
       id: 'daily-safe-limit',
       type: 'info',
-      title: `Safe Daily Allowance: ${sym}${params.dailySafeLimit.toFixed(0)}/day`,
-      description: `To finish within budget for the remaining ${params.daysRemaining} days, keep group expenditures under ${sym}${params.dailySafeLimit.toFixed(0)} daily.`,
+      title: `Safe Daily Allowance: ${fmtInt(params.dailySafeLimit)}/day`,
+      description: `To finish within budget for the remaining ${params.daysRemaining} days, keep group expenditures under ${fmtInt(params.dailySafeLimit)} daily.`,
       icon: 'ShieldCheck',
       tag: 'Daily Allowance',
     });
   }
 
-  // 5. Category Spike Detection (>40% of spend)
+  // 5. Category Spike Detection (>40% of spend) & All Category Overlimit Alerts
   if (params.categoryBreakdowns.length > 0) {
     const dominantCat = params.categoryBreakdowns[0];
     if (dominantCat.percentageOfSpend >= 40 && dominantCat.amount > 0) {
@@ -370,20 +434,19 @@ export function generateSmartSuggestions(params: {
         id: `dominant-cat-${dominantCat.category}`,
         type: 'warning',
         title: `${dominantCat.category} Dominates ${dominantCat.percentageOfSpend.toFixed(0)}% of Spend`,
-        description: `${dominantCat.category} accounts for ${sym}${dominantCat.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })} across ${dominantCat.expenseCount} expenses this month. Reviewing shared alternatives here offers the highest savings.`,
+        description: `${dominantCat.category} accounts for ${fmtInt(dominantCat.amount)} across ${dominantCat.expenseCount} expenses this month. Reviewing shared alternatives here offers the highest savings.`,
         icon: 'PieChart',
         tag: 'Category Spike',
       });
     }
 
-    // Category Overlimit Alert
-    const overLimitCat = params.categoryBreakdowns.find((c) => c.isOverLimit);
-    if (overLimitCat && overLimitCat.allocatedLimit) {
+    const overLimitCats = params.categoryBreakdowns.filter((c) => c.isOverLimit && c.allocatedLimit);
+    for (const overLimitCat of overLimitCats) {
       list.push({
         id: `cat-overlimit-${overLimitCat.category}`,
         type: 'danger',
         title: `${overLimitCat.category} Exceeded Allocated Limit`,
-        description: `Spent ${sym}${overLimitCat.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })} out of the ${sym}${overLimitCat.allocatedLimit.toLocaleString('en-IN', { maximumFractionDigits: 0 })} allocated ceiling for ${overLimitCat.category}.`,
+        description: `Spent ${fmtInt(overLimitCat.amount)} out of the ${fmtInt(overLimitCat.allocatedLimit || 0)} allocated ceiling for ${overLimitCat.category}.`,
         icon: 'TrendingDown',
         tag: 'Category Limit',
       });

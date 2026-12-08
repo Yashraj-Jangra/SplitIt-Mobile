@@ -1,7 +1,12 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { THEME } from '../../constants/theme';
-import { getActiveCurrencySymbol } from '../../contexts/currency.context';
+import {
+  getActiveCurrencySymbol,
+  getActiveCurrencyCode,
+  resolveLocaleForCurrency,
+  useCurrency,
+} from '../../contexts/currency.context';
 
 export interface ExpenseImpactProps {
   amount?: number | string;
@@ -16,8 +21,9 @@ export interface ExpenseImpactProps {
   expense?: any;
 }
 
-export function getCurrencySymbol(currency?: string): string {
-  if (!currency || currency === 'INR') return getActiveCurrencySymbol();
+export function getCurrencySymbol(currency?: string, activeSymbolOverride?: string): string {
+  const activeSym = activeSymbolOverride ?? getActiveCurrencySymbol();
+  if (!currency || currency === 'INR') return activeSym;
   if (['₹', '$', '€', '£', '¥'].includes(currency)) return currency;
   switch (currency.toUpperCase()) {
     case 'USD':
@@ -33,27 +39,63 @@ export function getCurrencySymbol(currency?: string): string {
     case 'AUD':
       return 'A$';
     default:
-      return getActiveCurrencySymbol();
+      return activeSym;
   }
 }
 
-export function formatMoney(amount: number, currencySymbol: string): string {
+function getCurrencyCodeFromRaw(rawCurrency?: string, activeCodeOverride?: string): string {
+  const activeCode = activeCodeOverride ?? getActiveCurrencyCode();
+  if (!rawCurrency || rawCurrency === 'INR') return activeCode;
+  switch (rawCurrency.toUpperCase()) {
+    case '$':
+    case 'USD':
+      return 'USD';
+    case '€':
+    case 'EUR':
+      return 'EUR';
+    case '£':
+    case 'GBP':
+      return 'GBP';
+    case '¥':
+    case 'JPY':
+      return 'JPY';
+    case 'CAD':
+      return 'CAD';
+    case 'AUD':
+      return 'AUD';
+    default:
+      return activeCode;
+  }
+}
+
+export function formatMoney(
+  amount: number,
+  currencySymbol: string,
+  currencyCode?: string
+): string {
   const safeNum = Math.abs(Number(amount) || 0);
-  const formatted = safeNum.toLocaleString('en-IN', {
+  const locale = resolveLocaleForCurrency(currencyCode);
+  const formatted = safeNum.toLocaleString(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
   return `${currencySymbol}${formatted}`;
 }
 
-export function formatExpenseAmounts(props: ExpenseImpactProps) {
+export function formatExpenseAmounts(
+  props: ExpenseImpactProps,
+  activeCurrencyCode?: string,
+  activeCurrencySymbol?: string
+) {
   const exp = props.expense || {};
   const rawAmount = props.amount ?? exp.amount ?? 0;
   const rawCurrency = props.currency ?? exp.currency ?? 'INR';
-  const currencySymbol = getCurrencySymbol(rawCurrency);
+  const currencySymbol = getCurrencySymbol(rawCurrency, activeCurrencySymbol);
+  const resolvedCode = getCurrencyCodeFromRaw(rawCurrency, activeCurrencyCode);
+  const locale = resolveLocaleForCurrency(resolvedCode);
 
   const totalNum = Number(rawAmount) || 0;
-  const formattedTotal = `${currencySymbol}${totalNum.toLocaleString('en-IN', {
+  const formattedTotal = `${currencySymbol}${totalNum.toLocaleString(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -133,10 +175,10 @@ export function formatExpenseAmounts(props: ExpenseImpactProps) {
     shareText = props.userShareText;
     shareColor = status === 'lent' ? THEME.colors.success : status === 'owe' ? THEME.colors.negative : THEME.colors.textMuted;
   } else if (status === 'lent') {
-    shareText = `You lent ${formatMoney(net, currencySymbol)}`;
+    shareText = `You lent ${formatMoney(net, currencySymbol, resolvedCode)}`;
     shareColor = THEME.colors.success;
   } else if (status === 'owe') {
-    shareText = `You owe ${formatMoney(net, currencySymbol)}`;
+    shareText = `You owe ${formatMoney(net, currencySymbol, resolvedCode)}`;
     shareColor = THEME.colors.negative;
   } else if (status === 'no_balance') {
     shareText = 'no balance';
@@ -156,7 +198,12 @@ export function formatExpenseAmounts(props: ExpenseImpactProps) {
 }
 
 export function ExpenseImpactCol(props: ExpenseImpactProps) {
-  const { formattedTotal, shareText, shareColor, status } = formatExpenseAmounts(props);
+  const { currencyCode, currencySymbol } = useCurrency();
+  const { formattedTotal, shareText, shareColor, status } = formatExpenseAmounts(
+    props,
+    currencyCode,
+    currencySymbol
+  );
 
   return (
     <View style={styles.container}>
