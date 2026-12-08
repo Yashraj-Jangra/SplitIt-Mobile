@@ -37,6 +37,7 @@ export interface UserTransactionItem {
   groupId: string;
   amount: number;
   yourShare: number;
+  yourOwed?: number;
   yourImpact: 'get' | 'owe' | 'none';
   userShareStatus?: 'lent' | 'owe' | 'no_balance' | 'not_involved';
   netAmount?: number;
@@ -236,18 +237,20 @@ export const expenseService = {
    * Fetch recent expenses for the authenticated user across all groups.
    */
   async getUserExpenses(limit: number = 20, options?: { forceRefresh?: boolean }): Promise<UserTransactionItem[]> {
+    const sliceToLimit = (list: UserTransactionItem[]) =>
+      Number.isFinite(limit) && limit > 0 ? list.slice(0, limit) : list;
     const forceRefresh = Boolean(options?.forceRefresh);
     if (
       !forceRefresh &&
       _cachedUserExpenses.length > 0 &&
       Date.now() - _userExpensesFetchedAt < EXPENSE_CACHE_FRESH_TTL_MS
     ) {
-      return _cachedUserExpenses.slice(0, limit);
+      return sliceToLimit(_cachedUserExpenses);
     }
 
     if (_inFlightUserExpenses && !forceRefresh) {
       const list = await _inFlightUserExpenses;
-      return list.slice(0, limit);
+      return sliceToLimit(list);
     }
 
     let task: Promise<UserTransactionItem[]> | null = null;
@@ -365,6 +368,7 @@ export const expenseService = {
           groupId: e.groupId || '',
           amount: Number(e.amount || 0),
           yourShare,
+          yourOwed: myOwed,
           yourImpact,
           userShareStatus,
           netAmount: net,
@@ -458,7 +462,7 @@ export const expenseService = {
 
     _inFlightUserExpenses = task;
     const all = await task;
-    return all.slice(0, limit);
+    return sliceToLimit(all);
   },
 
   /**

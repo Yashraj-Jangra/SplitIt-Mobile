@@ -152,3 +152,42 @@ export function buildSummaryExpenseDetail(params: {
     ],
   };
 }
+
+/**
+ * Resolves the signed-in user's personal expense share (what they consumed / owe),
+ * distinct from `yourShare` which stores net lent/owed balance impact (`|paid - owed|`).
+ */
+export function resolvePersonalExpenseShare(
+  item: {
+    amount?: number;
+    yourOwed?: number;
+    yourShare?: number;
+    yourImpact?: 'get' | 'owe' | 'none';
+    userShareStatus?: string;
+    paidByName?: string;
+    participants?: any[];
+  },
+  currentUserId?: string
+): number {
+  if (typeof item.yourOwed === 'number' && Number.isFinite(item.yourOwed)) {
+    return Math.max(0, item.yourOwed);
+  }
+  if (currentUserId && Array.isArray(item.participants) && item.participants.length > 0) {
+    const myOwed = item.participants
+      .filter((p: any) => (p?.user?.uid || p?.user?.id || p?.userId || p?.id) === currentUserId)
+      .reduce((sum: number, p: any) => sum + (Number(p?.amountOwed) || 0), 0);
+    return Math.max(0, myOwed);
+  }
+  if (item.yourImpact === 'owe') {
+    return Math.max(0, Number(item.yourShare) || 0);
+  }
+  if (item.yourImpact === 'get') {
+    const amt = Number(item.amount) || 0;
+    const share = Number(item.yourShare) || 0;
+    return Math.max(0, parseFloat((amt - share).toFixed(2)));
+  }
+  if (item.userShareStatus === 'no_balance' && item.paidByName === 'You') {
+    return Math.max(0, Number(item.amount) || 0);
+  }
+  return 0;
+}
