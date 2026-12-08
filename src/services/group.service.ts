@@ -159,6 +159,7 @@ export interface GroupDetailData {
   };
   archived?: boolean;
   archivedAt?: string | null;
+  isPartialOfflineFallback?: boolean;
 }
 
 export interface GetUserGroupsOptions {
@@ -1154,6 +1155,7 @@ export const groupService = {
       },
       activities: [],
       history: [],
+      isPartialOfflineFallback: true,
     };
 
     // Return best-effort offline summary without poisoning in-memory cache with empty expenses/settlements
@@ -1173,7 +1175,7 @@ export const groupService = {
   /**
    * Search and fetch registered users from platform
    */
-  async getAllRegisteredUsers(): Promise<RegisteredUser[]> {
+  async getAllRegisteredUsers(options?: { throwOnError?: boolean }): Promise<RegisteredUser[]> {
     try {
       const token = await authService.getToken();
       const res = await fetch(`${API_BASE_URL}/api/users`, {
@@ -1191,9 +1193,18 @@ export const groupService = {
             upiId: u.upiId,
           }));
         }
+      } else {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        if (options?.throwOnError) {
+          throw new Error(`Could not load registered users (${res.status}).`);
+        }
       }
-    } catch {
-      // Offline fallback
+    } catch (err) {
+      if (options?.throwOnError) {
+        throw err instanceof Error
+          ? err
+          : new Error('Could not load registered users. Check your connection.');
+      }
     }
     return [];
   },
@@ -1282,6 +1293,7 @@ export const groupService = {
     });
 
     if (!res.ok) {
+      notifyUnauthorizedIfNeeded(res.status, token);
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.error || errData.message || `Failed to update group (${res.status}).`);
     }
@@ -1359,8 +1371,35 @@ export const groupService = {
       appEventEmitter.emit('data-changed', { type: 'members_updated', groupId });
       return true;
     }
+    notifyUnauthorizedIfNeeded(res.status, token);
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'Failed to remove member');
+  },
+
+  /**
+   * Leave a group as a non-creator member (self-removal)
+   */
+  async leaveGroup(groupId: string, userId: string): Promise<boolean> {
+    const token = await authService.getToken();
+    if (!token) {
+      throw new Error('You must be signed in to leave this group.');
+    }
+    const res = await fetch(
+      `${API_BASE_URL}/api/groups/${groupId}/members?userId=${encodeURIComponent(userId)}`,
+      {
+        method: 'DELETE',
+        headers: getAuthenticatedHeaders(token),
+      }
+    );
+    if (res.ok) {
+      _cachedGroups = _cachedGroups.filter((g) => g.id !== groupId);
+      this.invalidateCache(groupId);
+      appEventEmitter.emit('data-changed', { type: 'group_left', groupId });
+      return true;
+    }
+    notifyUnauthorizedIfNeeded(res.status, token);
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || err.message || 'Failed to leave group');
   },
 
   /**
@@ -1382,6 +1421,7 @@ export const groupService = {
       appEventEmitter.emit('data-changed', { type: 'group_archived', groupId });
       return true;
     }
+    notifyUnauthorizedIfNeeded(res.status, token);
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'Failed to archive group');
   },
@@ -1405,6 +1445,7 @@ export const groupService = {
       appEventEmitter.emit('data-changed', { type: 'group_updated', groupId });
       return true;
     }
+    notifyUnauthorizedIfNeeded(res.status, token);
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'Failed to restore group');
   },
@@ -1427,6 +1468,7 @@ export const groupService = {
       appEventEmitter.emit('data-changed', { type: 'group_deleted', groupId });
       return true;
     }
+    notifyUnauthorizedIfNeeded(res.status, token);
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'Failed to delete group');
   },
@@ -1625,6 +1667,7 @@ export const groupService = {
     });
 
     if (!res.ok) {
+      notifyUnauthorizedIfNeeded(res.status, token);
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.error || errData.message || 'Failed to update group budget.');
     }

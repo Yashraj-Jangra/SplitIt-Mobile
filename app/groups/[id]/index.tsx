@@ -43,11 +43,14 @@ import {
   ArrowLeftRight,
   Camera,
   Activity,
+  RotateCcw,
+  AlertCircle,
 } from 'lucide-react-native';
 import { THEME } from '../../../src/constants/theme';
 import { groupService, GroupDetailData, GroupExpense } from '../../../src/services/group.service';
 import { useCurrency } from '../../../src/contexts/currency.context';
 import { useAppTheme } from '../../../src/contexts/theme.context';
+import { useNetwork } from '../../../src/contexts/network.context';
 import { GroupSettlementItem } from '../../../src/services/settlement.service';
 import { useAuth } from '../../../src/contexts/auth.context';
 import { GroupBudgetTab } from '../../../src/components/groups/GroupBudgetTab';
@@ -142,6 +145,7 @@ export default function GroupDetailScreen() {
   const { user } = useAuth();
   const { formatCurrency, currencySymbol } = useCurrency();
   const { currentAccent } = useAppTheme();
+  const { requireOnline } = useNetwork();
   const currentUserId = user?.id || '';
   const [group, setGroup] = useState<GroupDetailData | null>(() => groupService.getInMemoryGroupDetail(targetId));
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
@@ -154,8 +158,18 @@ export default function GroupDetailScreen() {
   });
   const [isSimplified, setIsSimplified] = useState(false);
   const [loading, setLoading] = useState(!group);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [statStripHeight, setStatStripHeight] = useState(58);
+  const loadMoreExpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadMoreActTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (loadMoreExpTimerRef.current) clearTimeout(loadMoreExpTimerRef.current);
+      if (loadMoreActTimerRef.current) clearTimeout(loadMoreActTimerRef.current);
+    };
+  }, []);
 
   // Group cover selection modal
   const [isCoverModalOpen, setIsCoverModalOpen] = useState(false);
@@ -165,6 +179,8 @@ export default function GroupDetailScreen() {
   const [isUpdatingCover, setIsUpdatingCover] = useState(false);
 
   const handleOpenCoverPicker = useCallback(async () => {
+    if (group?.archived || (group as any)?.archivedAt) return;
+    if (!requireOnline('update the group cover')) return;
     haptics.tap();
     setIsCoverModalOpen(true);
     try {
@@ -175,7 +191,7 @@ export default function GroupDetailScreen() {
     } catch {
       // Fallback
     }
-  }, []);
+  }, [group?.archived, (group as any)?.archivedAt, requireOnline]);
 
   const handleSelectCover = useCallback(
     async (imageUrl: string) => {
@@ -299,9 +315,14 @@ export default function GroupDetailScreen() {
   const loadGroup = async (forceRefresh = false) => {
     try {
       const data = await groupService.getGroupDetails(targetId, { forceRefresh });
-      if (data) {
+      if (data && !data.isPartialOfflineFallback) {
         setGroup(data);
+        setLoadError(null);
+      } else {
+        setLoadError('Could not load group details. Check your connection and try again.');
       }
+    } catch (err: any) {
+      setLoadError(err?.message || 'Could not load group details.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -309,9 +330,10 @@ export default function GroupDetailScreen() {
   };
 
   useEffect(() => {
+    setLoadError(null);
     // 0ms instant sync if in-memory cache has this targetId
     const inMem = groupService.getInMemoryGroupDetail(targetId);
-    if (inMem) {
+    if (inMem && !inMem.isPartialOfflineFallback) {
       setGroup(inMem);
       setLoading(false);
     } else {
@@ -677,7 +699,8 @@ export default function GroupDetailScreen() {
   const loadMoreExpenses = useCallback(() => {
     if (isLoadingMoreExpenses || visibleExpenseCount >= filteredActivityStream.length) return;
     setIsLoadingMoreExpenses(true);
-    setTimeout(() => {
+    if (loadMoreExpTimerRef.current) clearTimeout(loadMoreExpTimerRef.current);
+    loadMoreExpTimerRef.current = setTimeout(() => {
       setVisibleExpenseCount((prev) => Math.min(filteredActivityStream.length, prev + PAGE_SIZE));
       setIsLoadingMoreExpenses(false);
     }, 180);
@@ -687,7 +710,8 @@ export default function GroupDetailScreen() {
     const totalActivities = group?.history?.length || 0;
     if (isLoadingMoreActivities || visibleActivityCount >= totalActivities) return;
     setIsLoadingMoreActivities(true);
-    setTimeout(() => {
+    if (loadMoreActTimerRef.current) clearTimeout(loadMoreActTimerRef.current);
+    loadMoreActTimerRef.current = setTimeout(() => {
       setVisibleActivityCount((prev) => Math.min(totalActivities, prev + PAGE_SIZE));
       setIsLoadingMoreActivities(false);
     }, 180);
@@ -776,8 +800,43 @@ export default function GroupDetailScreen() {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <View style={styles.loadingContainer}>
-          <QuantumSpinner size={40} color={currentAccent.primary} />
-          <Text style={styles.loadingText}>Loading circle...</Text>
+          {loading ? (
+            <>
+              <QuantumSpinner size={40} color={currentAccent.primary} />
+              <Text style={styles.loadingText}>Loading circle...</Text>
+            </>
+          ) : (
+            <>
+              <AlertCircle size={36} color={THEME.colors.critical} />
+              <Text style={styles.loadingErrorText}>
+                {loadError || 'Unable to load this circle offline.'}
+              </Text>
+              <View style={styles.loadingErrorActions}>
+                <TouchableOpacity
+                  style={[styles.retryBtn, { backgroundColor: currentAccent.primary }]}
+                  onPress={() => {
+                    haptics.tap();
+                    setLoading(true);
+                    setLoadError(null);
+                    loadGroup(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry loading circle"
+                >
+                  <RotateCcw size={15} color={THEME.colors.primaryForeground} />
+                  <Text style={styles.retryBtnText}>Retry</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.backErrorBtn}
+                  onPress={handleBack}
+                  accessibilityRole="button"
+                  accessibilityLabel="Go back"
+                >
+                  <Text style={styles.backErrorBtnText}>Go Back</Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
         </View>
       </SafeAreaView>
     );
@@ -1018,8 +1077,10 @@ export default function GroupDetailScreen() {
                         <TouchableOpacity
                           key={index}
                           style={styles.simplifiedTransferCard}
-                          activeOpacity={0.7}
+                          activeOpacity={isArchived ? 1 : 0.7}
                           onPress={() => {
+                            if (isArchived) return;
+                            if (!requireOnline('record a settlement')) return;
                             haptics.tap();
                             router.push({
                               pathname: '/settle/new',
@@ -1084,8 +1145,8 @@ export default function GroupDetailScreen() {
                                   {toDisplayName}
                                 </Text>
                                 {isToViewer && (
-                                  <View style={styles.youBadge}>
-                                    <Text style={styles.youBadgeText}>YOU</Text>
+                                  <View style={[styles.youBadge, { backgroundColor: currentAccent.primaryMuted }]}>
+                                    <Text style={[styles.youBadgeText, { color: currentAccent.primary }]}>YOU</Text>
                                   </View>
                                 )}
                               </View>
@@ -1115,10 +1176,38 @@ export default function GroupDetailScreen() {
                     const isOwed = (m.netBalance || 0) > 0.01;
                     const isDebtor = (m.netBalance || 0) < -0.01;
                     const isSettled = !isOwed && !isDebtor;
+                    const canTapSettle = !isArchived && !isViewer && !isSettled && Boolean(currentUserId);
+
+                    const handleTapMemberBalance = () => {
+                      if (!canTapSettle) return;
+                      if (!requireOnline('record a settlement')) return;
+                      haptics.tap();
+                      const suggestedAmt = Math.abs(m.netBalance || 0);
+                      const viewerIsDebtor = isOwed;
+                      const debtorId = viewerIsDebtor ? currentUserId : m.id;
+                      const creditorId = viewerIsDebtor ? m.id : currentUserId;
+                      const debtorMember = members.find((mem) => mem.id === debtorId);
+                      const creditorMember = members.find((mem) => mem.id === creditorId);
+                      router.push({
+                        pathname: '/settle/new',
+                        params: {
+                          groupId: group.id || targetId,
+                          debtorId,
+                          debtorName: getMemberDisplayName(debtorId, debtorMember?.name || 'Member'),
+                          creditorId,
+                          creditorName: getMemberDisplayName(creditorId, creditorMember?.name || 'Member'),
+                          amount: suggestedAmt.toFixed(2),
+                          upiId: creditorMember?.upiId || '',
+                        },
+                      });
+                    };
 
                     return (
-                      <View
+                      <TouchableOpacity
                         key={m.id || index}
+                        disabled={!canTapSettle}
+                        activeOpacity={0.7}
+                        onPress={canTapSettle ? handleTapMemberBalance : undefined}
                         style={[styles.balanceMemberRow, !isLast && styles.balanceMemberRowBorder]}
                       >
                         <View style={styles.balanceMemberLeft}>
@@ -1143,8 +1232,8 @@ export default function GroupDetailScreen() {
                               {displayName}
                             </Text>
                             {isViewer && (
-                              <View style={styles.youBadge}>
-                                <Text style={styles.youBadgeText}>YOU</Text>
+                              <View style={[styles.youBadge, { backgroundColor: currentAccent.primaryMuted }]}>
+                                <Text style={[styles.youBadgeText, { color: currentAccent.primary }]}>YOU</Text>
                               </View>
                             )}
                           </View>
@@ -1167,7 +1256,7 @@ export default function GroupDetailScreen() {
                             </Text>
                           )}
                         </View>
-                      </View>
+                      </TouchableOpacity>
                     );
                   })}
                 </View>
@@ -1184,7 +1273,7 @@ export default function GroupDetailScreen() {
             <GroupBudgetTab
               group={group}
               expenses={group.expenses || []}
-              onBudgetUpdated={loadGroup}
+              onBudgetUpdated={() => loadGroup(true)}
             />
           )
         );
@@ -1195,6 +1284,7 @@ export default function GroupDetailScreen() {
             groupId={targetId}
             history={group?.history}
             loading={loading && (!group?.history || group.history.length === 0)}
+            isArchived={isArchived}
             visibleCount={visibleActivityCount}
             isLoadingMore={isLoadingMoreActivities}
             onLoadMore={loadMoreActivities}
@@ -1363,9 +1453,19 @@ export default function GroupDetailScreen() {
           resizeMode="cover"
         />
         <Animated.View style={[styles.heroVignette, { opacity: vignetteOpacity }]} />
+        {!isArchived && (
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={0.95}
+            onPress={handleOpenCoverPicker}
+            accessibilityRole="button"
+            accessibilityLabel="Change group cover photo"
+          />
+        )}
 
         {/* Hero Expanded Title & Floating Actions */}
         <Animated.View
+          pointerEvents="box-none"
           style={[
             styles.heroBottomBar,
             {
@@ -1374,7 +1474,7 @@ export default function GroupDetailScreen() {
             },
           ]}
         >
-          <View style={{ flex: 1, marginRight: 8 }}>
+          <View pointerEvents="none" style={{ flex: 1, marginRight: 8 }}>
             <Text style={styles.heroGroupTitle} numberOfLines={1}>
               {group.name}
             </Text>
@@ -1404,6 +1504,7 @@ export default function GroupDetailScreen() {
                 <TouchableOpacity
                   style={styles.heroSettleBtn}
                   onPress={() => {
+                    if (!requireOnline('record a settlement')) return;
                     haptics.tap();
                     const preferredDebt =
                       simplifiedDebts.find((d) => d.fromUserId === currentUserId) ||
@@ -1472,6 +1573,18 @@ export default function GroupDetailScreen() {
         </Animated.View>
 
         <View style={styles.heroTopBarActions}>
+          {!isArchived && (
+            <TouchableOpacity
+              onPress={handleOpenCoverPicker}
+              style={styles.heroGlassBtn}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Change cover photo"
+            >
+              <Camera size={16} color={THEME.colors.text} />
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
             onPress={() => {
               haptics.tap();
@@ -1610,6 +1723,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 32,
   },
   loadingText: {
     marginTop: 12,
@@ -1617,6 +1731,43 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: THEME.colors.textMuted,
     letterSpacing: 0.3,
+  },
+  loadingErrorText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: THEME.colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  loadingErrorActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 14,
+  },
+  retryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: THEME.radius.md,
+  },
+  retryBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.primaryForeground,
+  },
+  backErrorBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.surfaceElevated,
+  },
+  backErrorBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: THEME.colors.text,
   },
 
   // Collapsing Hero Header

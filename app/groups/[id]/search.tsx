@@ -129,6 +129,21 @@ export default function GroupSearchScreen() {
     });
   }, [group?.expenses, group?.settlements]);
 
+  const currentUserName = (user?.name || '').trim().toLowerCase();
+  const currentUserFirstName = currentUserName.split(/\s+/)[0] || '';
+
+  const matchesPerson = (rawName: string | undefined, personId: string | undefined, needle: string): boolean => {
+    const normalized = (rawName || '').trim().toLowerCase();
+    if (normalized.includes(needle)) return true;
+    const isCurrentUser = Boolean(currentUserId && personId && personId === currentUserId) || normalized === 'you';
+    if (isCurrentUser) {
+      if (needle === 'you' || needle === 'me') return true;
+      if (currentUserName && currentUserName.includes(needle)) return true;
+      if (currentUserFirstName && currentUserFirstName.includes(needle)) return true;
+    }
+    return false;
+  };
+
   const filteredItems = useMemo(() => {
     let items = allItems;
     if (filterType === 'expenses') {
@@ -144,25 +159,36 @@ export default function GroupSearchScreen() {
       if (item.type === 'expense') {
         const exp = item.data;
         const titleMatch = (exp.title || '').toLowerCase().includes(trimmed);
-        const payerMatch = (exp.paidByName || '').toLowerCase().includes(trimmed);
+        const payerMatch = matchesPerson(exp.paidByName, exp.paidById, trimmed);
         const masterCatMatch = (exp.category?.master || '').toLowerCase().includes(trimmed);
         const subCatMatch = (exp.category?.sub || '').toLowerCase().includes(trimmed);
         const amountMatch = String(exp.amount).includes(trimmed);
+        const participantMatch = Array.isArray(exp.participants)
+          ? exp.participants.some((p: any) =>
+              matchesPerson(
+                p?.name || p?.user?.name || p?.user?.firstName,
+                p?.userId || p?.user?.uid || p?.user?.id || p?.id,
+                trimmed
+              )
+            )
+          : false;
 
-        return titleMatch || payerMatch || masterCatMatch || subCatMatch || amountMatch;
+        return titleMatch || payerMatch || masterCatMatch || subCatMatch || amountMatch || participantMatch;
       } else {
         const set = item.data;
-        const payerMatch = (set.payerName || '').toLowerCase().includes(trimmed);
-        const payeeMatch = (set.payeeName || '').toLowerCase().includes(trimmed);
+        const payerMatch = matchesPerson(set.payerName, set.payerId, trimmed);
+        const payeeMatch = matchesPerson(set.payeeName, set.payeeId, trimmed);
         const notesMatch = (set.notes || '').toLowerCase().includes(trimmed);
         const methodMatch = (set.method || '').toLowerCase().includes(trimmed);
         const amountMatch = String(set.amount).includes(trimmed);
-        const keywordMatch = 'settlement'.includes(trimmed) || 'payment'.includes(trimmed);
+        const keywordMatch =
+          trimmed.length >= 3 &&
+          ('settlements'.startsWith(trimmed) || 'payments'.startsWith(trimmed));
 
         return payerMatch || payeeMatch || notesMatch || methodMatch || amountMatch || keywordMatch;
       }
     });
-  }, [allItems, filterType, query]);
+  }, [allItems, filterType, query, currentUserId, currentUserName, currentUserFirstName]);
 
   const totalExpenseCount = (group?.expenses || []).length;
   const totalSettlementCount = (group?.settlements || []).length;
@@ -301,6 +327,21 @@ export default function GroupSearchScreen() {
                     ? 'No expenses have been recorded in this group yet.'
                     : 'No activity has been recorded in this group yet.'}
                 </Text>
+                {(query.trim().length > 0 || filterType !== 'all') && (
+                  <TouchableOpacity
+                    style={styles.resetFilterBtn}
+                    onPress={() => {
+                      haptics.tap();
+                      setQuery('');
+                      setFilterType('all');
+                    }}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityLabel="Reset search and filter"
+                  >
+                    <Text style={styles.resetFilterBtnText}>Reset Filter</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ) : (
               <View style={styles.ledgerStream}>
@@ -473,6 +514,20 @@ const styles = StyleSheet.create({
     color: THEME.colors.textMuted,
     textAlign: 'center',
     lineHeight: 18,
+  },
+  resetFilterBtn: {
+    marginTop: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: THEME.radius.full,
+    backgroundColor: THEME.colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+  },
+  resetFilterBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.text,
   },
   ledgerStream: {
     backgroundColor: THEME.colors.surface,

@@ -1,30 +1,36 @@
 import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TextInput,
+  type TextInputInstance,
   TouchableOpacity,
   ScrollView,
   Platform,
   Image,
+  Alert,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { X, Check, Users, Search, Sparkles, CheckCircle2 } from 'lucide-react-native';
+import { X, Check, Users, Search, Sparkles, CheckCircle2, RotateCcw } from 'lucide-react-native';
 import { THEME } from '../../src/constants/theme';
 import { QuantumSpinner } from '../../src/components/brand/QuantumLogo';
 import { groupService, RegisteredUser } from '../../src/services/group.service';
 import { authService, AuthUser } from '../../src/services/auth.service';
 import { settingsService } from '../../src/services/settings.service';
 import { useAppTheme } from '../../src/contexts/theme.context';
+import { useNetwork } from '../../src/contexts/network.context';
 import { haptics } from '../../src/services/haptics.service';
 
 export default function NewGroupModal() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { currentAccent } = useAppTheme();
+  const { requireOnline } = useNetwork();
+  const descriptionInputRef = useRef<TextInputInstance>(null);
+  const isSubmittingRef = useRef(false);
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -38,11 +44,25 @@ export default function NewGroupModal() {
 
   const [allUsers, setAllUsers] = useState<RegisteredUser[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
+  const [usersLoadError, setUsersLoadError] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedMembers, setSelectedMembers] = useState<RegisteredUser[]>([]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const fetchRegisteredUsers = useCallback(async () => {
+    setLoadingUsers(true);
+    setUsersLoadError(false);
+    try {
+      const users = await groupService.getAllRegisteredUsers({ throwOnError: true });
+      setAllUsers(users);
+    } catch {
+      setUsersLoadError(true);
+    } finally {
+      setLoadingUsers(false);
+    }
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -62,9 +82,12 @@ export default function NewGroupModal() {
       }
 
       setLoadingUsers(true);
+      setUsersLoadError(false);
       try {
-        const users = await groupService.getAllRegisteredUsers();
+        const users = await groupService.getAllRegisteredUsers({ throwOnError: true });
         if (isMounted) setAllUsers(users);
+      } catch {
+        if (isMounted) setUsersLoadError(true);
       } finally {
         if (isMounted) setLoadingUsers(false);
       }
@@ -102,7 +125,41 @@ export default function NewGroupModal() {
     setSelectedMembers((prev) => prev.filter((m) => m.id !== userId));
   };
 
+  const performCreateGroup = async (trimmedName: string) => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setErrorMsg('');
+    haptics.confirm();
+
+    try {
+      const res = await groupService.createGroup({
+        name: trimmedName,
+        description: description.trim(),
+        memberIds: selectedMembers.map((m) => m.id),
+        coverImageUrl: selectedCover,
+      });
+
+      if (res.success && res.id) {
+        haptics.groupCreated();
+        router.replace(`/groups/${res.id}`);
+      } else {
+        setErrorMsg(res.error || 'Could not create group. Please check your connection.');
+        haptics.warning();
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not create group. Please check your connection.');
+      haptics.warning();
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   const handleCreate = async () => {
+    if (isSubmittingRef.current) return;
+    if (!requireOnline('create a group')) return;
+
     const trimmedName = name.trim();
     if (!trimmedName) {
       setErrorMsg('Please enter a group name.');
@@ -120,25 +177,23 @@ export default function NewGroupModal() {
       return;
     }
 
-    setIsSubmitting(true);
-    setErrorMsg('');
-    haptics.confirm();
-
-    const res = await groupService.createGroup({
-      name: trimmedName,
-      description: description.trim(),
-      memberIds: selectedMembers.map((m) => m.id),
-      coverImageUrl: selectedCover,
-    });
-
-    setIsSubmitting(false);
-    if (res.success && res.id) {
-      haptics.groupCreated();
-      router.replace(`/groups/${res.id}`);
-    } else {
-      setErrorMsg(res.error || 'Could not create group. Please check your connection.');
+    const existingDuplicate = groupService
+      .getInMemoryGroups()
+      .find((g) => !g.archived && (g.name || '').trim().toLowerCase() === trimmedName.toLowerCase());
+    if (existingDuplicate) {
       haptics.warning();
+      Alert.alert(
+        'Duplicate Group Name',
+        `You already have an active group named "${trimmedName}". Create another one anyway?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Create Anyway', onPress: () => performCreateGroup(trimmedName) },
+        ]
+      );
+      return;
     }
+
+    await performCreateGroup(trimmedName);
   };
 
   return (
@@ -204,6 +259,8 @@ export default function NewGroupModal() {
               placeholder="e.g. Weekend Trip, Apartment Bills"
               placeholderTextColor={THEME.colors.textMuted}
               returnKeyType="next"
+              blurOnSubmit={false}
+              onSubmitEditing={() => descriptionInputRef.current?.focus()}
               maxLength={50}
             />
           </View>
@@ -212,6 +269,7 @@ export default function NewGroupModal() {
           <View style={styles.inputGroup}>
             <Text style={styles.inputLabel}>DESCRIPTION (OPTIONAL)</Text>
             <TextInput
+              ref={descriptionInputRef}
               style={styles.descriptionInput}
               value={description}
               onChangeText={setDescription}
@@ -356,13 +414,28 @@ export default function NewGroupModal() {
               </View>
             )}
 
-            {searchTerm.trim().length > 0 && searchResults.length === 0 && !loadingUsers && (
+            {usersLoadError && allUsers.length === 0 && !loadingUsers ? (
+              <TouchableOpacity
+                style={styles.noResultsBox}
+                onPress={fetchRegisteredUsers}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading registered users"
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                  <RotateCcw size={13} color={currentAccent.primary} />
+                  <Text style={[styles.noResultsText, { color: currentAccent.primary, fontWeight: '600' }]}>
+                    Could not load users · Tap to retry
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ) : searchTerm.trim().length > 0 && searchResults.length === 0 && !loadingUsers ? (
               <View style={styles.noResultsBox}>
                 <Text style={styles.noResultsText}>
                   No matching registered users found for "{searchTerm}"
                 </Text>
               </View>
-            )}
+            ) : null}
           </View>
 
           <View style={styles.aiTip}>
