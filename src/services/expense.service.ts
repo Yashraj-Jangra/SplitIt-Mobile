@@ -25,7 +25,7 @@ export interface CreateExpensePayload {
   splitType: 'equally' | 'unequally' | 'by_shares' | 'by_percentage' | 'shares' | 'percentage';
   date?: string;
   notes?: string;
-  receiptImageUrl?: string;
+  receiptImageUrl?: string | null;
   payers: Array<{ userId: string; amount: number }>;
   participants: Array<{ userId: string; amountOwed: number; share?: number }>;
 }
@@ -803,7 +803,7 @@ export const expenseService = {
       category?: string;
       masterCategory?: string;
       notes?: string;
-      receiptImageUrl?: string;
+      receiptImageUrl?: string | null;
       date?: string;
       splitType?: string;
       payers?: Array<{ userId: string; amount: number }>;
@@ -827,6 +827,7 @@ export const expenseService = {
 
       const bodyPayload = {
         ...payload,
+        ...('receiptImageUrl' in payload ? { receiptImageUrl: payload.receiptImageUrl ?? null } : {}),
         ...(normalizedSplitType ? { splitType: normalizedSplitType } : {}),
         masterCategory: resolvedMasterCategory,
       };

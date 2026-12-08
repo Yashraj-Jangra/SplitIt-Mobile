@@ -191,3 +191,43 @@ export function resolvePersonalExpenseShare(
   }
   return 0;
 }
+
+/**
+ * Sanitizes pasted or typed currency input cleanly to max 2 decimals and 10 integer digits:
+ * - Strips thousands commas when a decimal point is already present ("1,250.50" -> "1250.50")
+ * - Converts decimal commas when no dot is present ("12,50" -> "12.50")
+ * - Collapses extra decimal points while keeping strict 2-decimal precision ("12.34.56" -> "12.34")
+ */
+export function sanitizeCurrencyAmountInput(val: string): string {
+  if (!val) return '';
+  let cleaned = val.trim();
+
+  if (cleaned.includes('.')) {
+    cleaned = cleaned.replace(/,/g, '');
+  } else if (/^\d+,\d{1,2}$/.test(cleaned)) {
+    cleaned = cleaned.replace(',', '.');
+  } else {
+    cleaned = cleaned.replace(/,/g, '');
+  }
+
+  cleaned = cleaned.replace(/[^0-9.]/g, '');
+
+  if (cleaned.startsWith('.')) {
+    cleaned = '0' + cleaned;
+  }
+
+  const dotIndex = cleaned.indexOf('.');
+  if (dotIndex !== -1) {
+    const intPart = cleaned.slice(0, dotIndex).slice(0, 10);
+    const decPart = cleaned.slice(dotIndex + 1).replace(/\./g, '').slice(0, 2);
+    cleaned = `${intPart || '0'}.${decPart}`;
+  } else {
+    cleaned = cleaned.slice(0, 10);
+  }
+
+  if (cleaned.startsWith('0') && cleaned.length > 1 && !cleaned.startsWith('0.')) {
+    cleaned = cleaned.replace(/^0+/, '') || '0';
+  }
+
+  return cleaned;
+}
