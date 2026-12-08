@@ -17,9 +17,10 @@ export function buildUpiUrl(params: UpiPaymentParams): string {
   const { upiId, payeeName, amount, notes = 'SplitIt Settlement' } = params;
   const encodedName = encodeURIComponent(payeeName.trim());
   const encodedNotes = encodeURIComponent(notes.trim());
-  const formattedAmount = amount.toFixed(2);
+  const hasPositiveAmount = Number.isFinite(amount) && amount > 0;
+  const amountSegment = hasPositiveAmount ? `&am=${amount.toFixed(2)}` : '';
 
-  return `upi://pay?pa=${upiId.trim()}&pn=${encodedName}&am=${formattedAmount}&cu=INR&tn=${encodedNotes}`;
+  return `upi://pay?pa=${upiId.trim()}&pn=${encodedName}${amountSegment}&cu=INR&tn=${encodedNotes}`;
 }
 
 /**

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,9 +6,11 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useNavigation } from 'expo-router';
 import { X, Copy, Check, ShieldCheck, ArrowRight, Smartphone } from 'lucide-react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { THEME } from '../../src/constants/theme';
@@ -17,6 +19,7 @@ import { settlementService } from '../../src/services/settlement.service';
 import { groupService } from '../../src/services/group.service';
 import { useAuth } from '../../src/contexts/auth.context';
 import { useAppTheme } from '../../src/contexts/theme.context';
+import { useNetwork } from '../../src/contexts/network.context';
 import { haptics } from '../../src/services/haptics.service';
 import { PrimaryActionButton } from '@/components/common/PrimaryActionButton';
 import { BRAND_QR_BADGE } from '../../src/components/brand/QuantumLogo';
@@ -24,12 +27,15 @@ import { useCurrency } from '../../src/contexts/currency.context';
 
 export default function UpiQrModal() {
   const router = useRouter();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { currentAccent } = useAppTheme();
-  const { currencySymbol } = useCurrency();
+  const { requireOnline } = useNetwork();
+  const { currencyCode, formatCurrency } = useCurrency();
   const params = useLocalSearchParams<{
     groupId?: string;
+    groupName?: string;
     payerId?: string;
     payerName?: string;
     payeeId?: string;
@@ -49,6 +55,17 @@ export default function UpiQrModal() {
 
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(false);
+  const isSubmittingRef = useRef(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isWaitingUpiReturnRef = useRef(false);
+  const wentToBackgroundRef = useRef(false);
+  const prevAppStateRef = useRef<AppStateStatus>((AppState.currentState || 'active') as AppStateStatus);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Guard: if opened with no payeeId and no groupId this is a self-preview
   // context — redirect to the dedicated My QR screen instead.
@@ -56,7 +73,7 @@ export default function UpiQrModal() {
     if (!params.payeeId && !params.groupId) {
       router.replace('/settings/my-qr');
     }
-  }, []);
+  }, [params.payeeId, params.groupId, router]);
 
   const isPayeeViewer = Boolean(payeeId && user?.id && payeeId === user.id);
   const hasUpiId = Boolean(upiId && upiId.includes('@') && !isPayeeViewer);
@@ -70,29 +87,39 @@ export default function UpiQrModal() {
       })
     : '';
 
+  const showCopiedBadge = useCallback(() => {
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2500);
+  }, []);
+
   const handleCopy = async () => {
     if (!hasUpiId) return;
     const success = await copyToClipboard(upiId);
     if (success) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      showCopiedBadge();
+    } else {
+      haptics.error();
+      Alert.alert('Copy Failed', `Could not copy automatically. UPI ID: ${upiId}`);
     }
   };
 
-  const handleOpenUpiApp = async () => {
-    if (!hasUpiId || !upiUrl) return;
-    haptics.tap();
-    const opened = await launchUpiPayment({ upiId, payeeName, amount, notes });
-    if (!opened) {
-      await copyToClipboard(upiId);
-      Alert.alert(
-        'UPI App Not Detected',
-        `${payeeName}'s UPI ID (${upiId}) has been copied to your clipboard. Open Google Pay, PhonePe, or Paytm to complete the payment.`
-      );
+  const navigateBackToOrigin = useCallback(() => {
+    const routeCount = navigation.getState()?.routes?.length || 0;
+    if (routeCount >= 3 && router.canDismiss()) {
+      router.dismiss(2);
+    } else if (params.groupId) {
+      router.replace(`/groups/${params.groupId}`);
+    } else if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/groups');
     }
-  };
+  }, [navigation, params.groupId, router]);
 
-  const handleConfirmPaid = async () => {
+  const handleConfirmPaid = useCallback(async () => {
+    if (isSubmittingRef.current) return;
+    if (!requireOnline('record this payment')) return;
     if (amount <= 0) {
       Alert.alert('Invalid Amount', 'Settlement amount must be greater than 0.');
       return;
@@ -101,30 +128,102 @@ export default function UpiQrModal() {
       Alert.alert('Invalid Settlement', 'You cannot record a payment to yourself.');
       return;
     }
+    isSubmittingRef.current = true;
     haptics.tap();
     setLoading(true);
 
-    const res = await settlementService.recordSettlement({
-      groupId: params.groupId || '',
-      payerId,
-      payerName,
-      payeeId,
-      payeeName,
-      amount,
-      method: 'upi',
-      notes,
-    });
-    setLoading(false);
+    try {
+      const res = await settlementService.recordSettlement({
+        groupId: params.groupId || '',
+        groupName: params.groupName,
+        payerId,
+        payerName,
+        payeeId,
+        payeeName,
+        amount,
+        method: 'upi',
+        notes,
+      });
 
-    if (res.success) {
-      haptics.settleSuccess();
-      if (params.groupId) {
-        groupService.getGroupDetails(params.groupId).catch(() => {});
+      if (res.success) {
+        haptics.settleSuccess();
+        if (params.groupId) {
+          groupService.getGroupDetails(params.groupId, { forceRefresh: true }).catch(() => {});
+        }
+        navigateBackToOrigin();
+      } else {
+        haptics.error();
+        Alert.alert('Error', res.error || 'Failed to record settlement');
       }
-      router.dismissAll();
-    } else {
+    } catch (err: any) {
       haptics.error();
-      Alert.alert('Error', res.error || 'Failed to record settlement');
+      Alert.alert('Error', err?.message || 'Failed to record settlement');
+    } finally {
+      isSubmittingRef.current = false;
+      setLoading(false);
+    }
+  }, [
+    amount,
+    isPayeeViewer,
+    navigateBackToOrigin,
+    notes,
+    params.groupId,
+    params.groupName,
+    payeeId,
+    payeeName,
+    payerId,
+    payerName,
+    requireOnline,
+  ]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (isWaitingUpiReturnRef.current && nextState !== 'active') {
+        wentToBackgroundRef.current = true;
+      }
+      if (
+        nextState === 'active' &&
+        isWaitingUpiReturnRef.current &&
+        (wentToBackgroundRef.current || prevAppStateRef.current !== 'active')
+      ) {
+        isWaitingUpiReturnRef.current = false;
+        wentToBackgroundRef.current = false;
+        haptics.warning();
+        Alert.alert(
+          'Confirm Payment',
+          `Did your UPI payment of ${formatCurrency(amount, { decimals: 2 })} to ${payeeName} complete?`,
+          [
+            { text: 'Not Yet', style: 'cancel' },
+            { text: 'Yes, Record Payment', onPress: handleConfirmPaid },
+          ]
+        );
+      }
+      prevAppStateRef.current = nextState;
+    });
+    return () => sub.remove();
+  }, [amount, formatCurrency, handleConfirmPaid, payeeName]);
+
+  const handleOpenUpiApp = async () => {
+    if (!hasUpiId || !upiUrl) return;
+    if (amount <= 0) {
+      Alert.alert('Open-Amount QR', 'Scan the QR code with your UPI app, or go back and enter an amount to launch a UPI app directly.');
+      return;
+    }
+    haptics.tap();
+    isWaitingUpiReturnRef.current = true;
+    wentToBackgroundRef.current = false;
+    const opened = await launchUpiPayment({ upiId, payeeName, amount, notes });
+    if (!opened) {
+      isWaitingUpiReturnRef.current = false;
+      wentToBackgroundRef.current = false;
+      const copiedOk = await copyToClipboard(upiId);
+      if (copiedOk) {
+        showCopiedBadge();
+      }
+      Alert.alert(
+        'UPI App Not Detected',
+        `${payeeName}'s UPI ID (${upiId})${copiedOk ? ' has been copied to your clipboard.' : ':'} Open Google Pay, PhonePe, or Paytm to complete the payment.`
+      );
     }
   };
 
@@ -149,7 +248,14 @@ export default function UpiQrModal() {
         <View style={styles.payeeSection}>
           <Text style={styles.payeeLabel}>PAYING TO</Text>
           <Text style={styles.payeeName}>{payeeName}</Text>
-          <Text style={[styles.amountDisplay, { color: currentAccent.primary }]}>{currencySymbol}{amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</Text>
+          <Text style={[styles.amountDisplay, { color: currentAccent.primary }]}>
+            {amount > 0 ? formatCurrency(amount, { decimals: 2 }) : 'Open Amount'}
+          </Text>
+          {currencyCode !== 'INR' && hasUpiId && (
+            <Text style={styles.qrInstruction}>
+              Note: UPI links settle in INR (₹)
+            </Text>
+          )}
         </View>
 
         {/* High-Contrast QR Code Card */}
@@ -190,7 +296,7 @@ export default function UpiQrModal() {
         )}
 
         {/* 1-Tap Native UPI Intent Launcher */}
-        {hasUpiId && (
+        {hasUpiId && amount > 0 && (
           <TouchableOpacity
             style={[styles.payUpiButton, { backgroundColor: currentAccent.primary }]}
             onPress={handleOpenUpiApp}
@@ -238,7 +344,11 @@ export default function UpiQrModal() {
 
         {/* Primary Confirmation Action */}
         <PrimaryActionButton
-          title={`I Have Paid ${currencySymbol}${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          title={
+            amount > 0
+              ? `I Have Paid ${formatCurrency(amount, { decimals: 2 })}`
+              : 'Enter Amount on Previous Screen'
+          }
           onPress={handleConfirmPaid}
           disabled={loading || amount <= 0}
           loading={loading}
