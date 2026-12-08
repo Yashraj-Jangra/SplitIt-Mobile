@@ -16,8 +16,7 @@
     - `node node_modules/typescript/bin/tsc --noEmit`: passed (`exit 0`).
     - `PASSED:13 FAILED:0` across all 13 runtime scratch verification suites (`verify-ai-sse.ts`, `verify-analysis-spend.ts`, `verify-auth-headers.ts`, `verify-budget-utils.ts`, `verify-core-cat-history.ts`, `verify-core-split.ts`, `verify-date-bounds.ts`, `verify-date-utils.ts`, `verify-expense-normalize.ts`, `verify-notification-routes.ts`, `verify-storage.ts`, `verify-swr-dedup.ts`, `verify-upi-url.ts`).
   - **Planned Next**:
-    - Confirm disposition of pre-existing unstaged edits in [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) (`git status` still shows `M src/components/expenses/SplitOptionsModal.tsx`).
-    - Confirm pushing `dev -> origin/dev` to update PR #2 and running EAS/Android/iOS `v1.3.5` release binary build + `RELEASE.md` verification.
+    - Decide whether to keep version `1.3.5` (Build 11) or bump to `1.3.6` / `1.4.0` before pushing `dev -> origin/dev` for PR #2 and running the EAS/Android/iOS release build + `RELEASE.md` verification.
 
 - **Milestone v1.3.5 (Build 11) Release Preparation & Sync** 📌 🚀 🛡️ ✨ ✅:
   - **Working-Tree Cleanup & Split Modal Fix**:
