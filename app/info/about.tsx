@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Linking,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -154,7 +155,9 @@ export default function AboutScreen() {
             style={styles.linkRow}
             onPress={() => {
               haptics.tap();
-              Linking.openURL('https://github.com/Yashraj-Jangra/SplitIt-Mobile');
+              Linking.openURL('https://github.com/Yashraj-Jangra/SplitIt-Mobile').catch(() =>
+                Alert.alert('Unable to Open Link', 'Could not open the GitHub repository link right now.')
+              );
             }}
             activeOpacity={0.7}
             accessibilityRole="link"
@@ -171,7 +174,9 @@ export default function AboutScreen() {
             style={styles.linkRow}
             onPress={() => {
               haptics.tap();
-              Linking.openURL('https://github.com/Yashraj-Jangra/SplitIt-Mobile/releases');
+              Linking.openURL('https://github.com/Yashraj-Jangra/SplitIt-Mobile/releases').catch(() =>
+                Alert.alert('Unable to Open Link', 'Could not open the releases page right now.')
+              );
             }}
             activeOpacity={0.7}
             accessibilityRole="link"
@@ -192,7 +197,7 @@ export default function AboutScreen() {
               <Cpu size={16} color={THEME.colors.primary} />
             </View>
             <View style={styles.techInfo}>
-              <Text style={styles.techTitle}>Expo SDK 58 & React Native 0.84</Text>
+              <Text style={styles.techTitle}>Expo SDK 58 & React Native 0.88</Text>
               <Text style={styles.techDesc}>Modern declarative architecture with continuous native generation</Text>
             </View>
           </View>

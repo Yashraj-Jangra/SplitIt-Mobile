@@ -2,6 +2,9 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { authService } from './auth.service';
 import { getAuthenticatedHeaders, API_BASE_URL, notifyUnauthorizedIfNeeded } from './api-headers';
 import { settingsService } from './settings.service';
+import { groupService } from './group.service';
+import { balanceService } from './balance.service';
+import { appEventEmitter } from './event-emitter';
 
 export class ReceiptScanError extends Error {
   constructor(
@@ -140,6 +143,7 @@ export const aiService = {
       });
 
       if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
         let errorMessage =
           res.status === 401
             ? 'Your session has expired. Please sign in again.'
@@ -223,9 +227,9 @@ export const aiService = {
   },
 
   /**
-   * Applies an approved budget proposal.
+   * Applies an approved budget proposal and refreshes affected group & balance caches.
    */
-  async applyBudgetProposal(proposalId: string): Promise<boolean> {
+  async applyBudgetProposal(proposalId: string, groupId?: string): Promise<boolean> {
     try {
       const token = await authService.getToken();
       if (!token) return false;
@@ -234,7 +238,14 @@ export const aiService = {
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ action: 'approve', proposalId }),
       });
-      return res.ok;
+      if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        return false;
+      }
+      groupService.invalidateCache(groupId);
+      balanceService.clearCache();
+      appEventEmitter.emit('data-changed', { type: 'budget_updated', groupId });
+      return true;
     } catch {
       return false;
     }
