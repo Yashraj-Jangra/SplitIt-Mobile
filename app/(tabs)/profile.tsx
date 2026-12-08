@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Image, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -69,10 +69,21 @@ export default function ProfileScreen() {
     }
   }, [checkingUpdate]);
 
+  const lastProfileRefreshRef = useRef<number>(Date.now());
+
+  const openExternalUrl = useCallback((url: string) => {
+    Linking.openURL(url).catch(() => {
+      Alert.alert('Unable to Open Link', 'Could not open this link on your device.');
+    });
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
-      refreshUser();
       setImageError(false);
+      const now = Date.now();
+      if (now - lastProfileRefreshRef.current < 30_000) return;
+      lastProfileRefreshRef.current = now;
+      refreshUser();
     }, [refreshUser])
   );
 
@@ -188,7 +199,7 @@ export default function ProfileScreen() {
       subtitle: 'Open-source code, issues & roadmap',
       onPress: () => {
         haptics.tap();
-        Linking.openURL('https://github.com/Yashraj-Jangra/SplitIt-Mobile');
+        openExternalUrl('https://github.com/Yashraj-Jangra/SplitIt-Mobile');
       },
     },
     {
@@ -197,7 +208,7 @@ export default function ProfileScreen() {
       subtitle: 'Official release APKs & version changelogs',
       onPress: () => {
         haptics.tap();
-        Linking.openURL('https://github.com/Yashraj-Jangra/SplitIt-Mobile/releases');
+        openExternalUrl('https://github.com/Yashraj-Jangra/SplitIt-Mobile/releases');
       },
     },
     {
@@ -236,6 +247,8 @@ export default function ProfileScreen() {
                 item.onPress();
               }}
               activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.title}, ${item.subtitle}`}
             >
               <View style={styles.itemIconCircle}>
                 <IconComponent size={16} color={THEME.colors.textSecondary} />
@@ -421,6 +434,7 @@ const styles = StyleSheet.create({
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 48,
     paddingVertical: 14,
     gap: 12,
   },

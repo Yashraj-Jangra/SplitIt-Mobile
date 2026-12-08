@@ -9,6 +9,7 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   RotateCcw,
   Check,
   ArrowRight,
@@ -52,6 +53,8 @@ const MONTH_NAMES = [
   'December',
 ];
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
   visible,
   onClose,
@@ -70,9 +73,11 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
   const initialDate = range.from || range.to || new Date();
   const [viewingYear, setViewingYear] = useState<number>(initialDate.getFullYear());
   const [viewingMonth, setViewingMonth] = useState<number>(initialDate.getMonth());
+  const [showMonthYearJump, setShowMonthYearJump] = useState(false);
 
   useEffect(() => {
     if (visible) {
+      setShowMonthYearJump(false);
       const nextFrom =
         range.from && !isNaN(range.from.getTime()) ? clampDateToBounds(range.from, minDate, maxDate) : null;
       const nextTo =
@@ -88,25 +93,17 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
 
   const handlePrevMonth = useCallback(() => {
     haptics.tap();
-    setViewingMonth((prev) => {
-      if (prev === 0) {
-        setViewingYear((y) => y - 1);
-        return 11;
-      }
-      return prev - 1;
-    });
-  }, []);
+    const target = new Date(viewingYear, viewingMonth - 1, 1);
+    setViewingYear(target.getFullYear());
+    setViewingMonth(target.getMonth());
+  }, [viewingYear, viewingMonth]);
 
   const handleNextMonth = useCallback(() => {
     haptics.tap();
-    setViewingMonth((prev) => {
-      if (prev === 11) {
-        setViewingYear((y) => y + 1);
-        return 0;
-      }
-      return prev + 1;
-    });
-  }, []);
+    const target = new Date(viewingYear, viewingMonth + 1, 1);
+    setViewingYear(target.getFullYear());
+    setViewingMonth(target.getMonth());
+  }, [viewingYear, viewingMonth]);
 
   const isSameDay = (d1: Date | null, d2: Date | null) => {
     if (!d1 || !d2) return false;
@@ -125,23 +122,29 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
     return time > startTime && time < endTime;
   };
 
-  // Presets
+  // Presets (inclusive day counts avoiding DST off-by-1)
   const presets = useMemo(() => {
     const today = new Date();
+    const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const sevenDaysAgo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
     const startOfCurrentMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     const startOfLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
     const endOfLastMonth = new Date(today.getFullYear(), today.getMonth(), 0);
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-    const ninetyDaysAgo = new Date(Date.now() - 90 * 86400000);
+    const thirtyDaysAgo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
+    const ninetyDaysAgo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 89);
     const startOfCurrentYear = new Date(today.getFullYear(), 0, 1);
 
     return [
       { id: 'all', label: 'All Time', from: null, to: null },
-      { id: 'thisMonth', label: 'This Month', from: startOfCurrentMonth, to: today },
+      { id: 'today', label: 'Today', from: startOfToday, to: startOfToday },
+      { id: 'yesterday', label: 'Yesterday', from: yesterday, to: yesterday },
+      { id: '7d', label: 'Last 7D', from: sevenDaysAgo, to: startOfToday },
+      { id: 'thisMonth', label: 'This Month', from: startOfCurrentMonth, to: startOfToday },
       { id: 'lastMonth', label: 'Last Month', from: startOfLastMonth, to: endOfLastMonth },
-      { id: '30d', label: 'Last 30 Days', from: thirtyDaysAgo, to: today },
-      { id: '90d', label: 'Last 90 Days', from: ninetyDaysAgo, to: today },
-      { id: 'year', label: 'This Year', from: startOfCurrentYear, to: today },
+      { id: '30d', label: 'Last 30D', from: thirtyDaysAgo, to: startOfToday },
+      { id: '90d', label: 'Last 90D', from: ninetyDaysAgo, to: startOfToday },
+      { id: 'year', label: 'This Year', from: startOfCurrentYear, to: startOfToday },
     ];
   }, []);
 
@@ -324,6 +327,7 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
           style={styles.scrollArea}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           bounces={false}
         >
           {/* Quick Presets Strip */}
@@ -331,6 +335,7 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.presetsContent}
             >
               {presets.map((p) => {
@@ -547,33 +552,95 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
             {/* Month & Year Navigation Header */}
             <View style={styles.navHeader}>
               <PressableScale
-                onPress={handlePrevMonth}
+                onPress={() => {
+                  if (showMonthYearJump) {
+                    haptics.tap();
+                    setViewingYear((y) => y - 1);
+                  } else {
+                    handlePrevMonth();
+                  }
+                }}
                 style={styles.navArrowBtn}
                 activeScale={0.9}
                 accessibilityRole="button"
-                accessibilityLabel="Previous month"
+                accessibilityLabel={showMonthYearJump ? 'Previous year' : 'Previous month'}
               >
                 <ChevronLeft size={18} color={THEME.colors.text} />
               </PressableScale>
 
-              <View style={styles.monthTitleWrapper}>
+              <TouchableOpacity
+                style={styles.monthTitleWrapper}
+                onPress={() => {
+                  haptics.tap();
+                  setShowMonthYearJump((v) => !v);
+                }}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Toggle quick month and year jump"
+              >
                 <CalendarIcon size={14} color={currentAccent.primary} style={{ marginRight: 6 }} />
                 <Text style={styles.monthYearTitle}>
                   {MONTH_NAMES[viewingMonth]} <Text style={styles.yearTitle}>{viewingYear}</Text>
                 </Text>
-              </View>
+                <ChevronDown size={13} color={currentAccent.primary} style={{ marginLeft: 4 }} />
+              </TouchableOpacity>
 
               <PressableScale
-                onPress={handleNextMonth}
+                onPress={() => {
+                  if (showMonthYearJump) {
+                    haptics.tap();
+                    setViewingYear((y) => y + 1);
+                  } else {
+                    handleNextMonth();
+                  }
+                }}
                 style={styles.navArrowBtn}
                 activeScale={0.9}
                 accessibilityRole="button"
-                accessibilityLabel="Next month"
+                accessibilityLabel={showMonthYearJump ? 'Next year' : 'Next month'}
               >
                 <ChevronRight size={18} color={THEME.colors.text} />
               </PressableScale>
             </View>
 
+            {showMonthYearJump ? (
+              <View style={styles.jumpGridContainer}>
+                <View style={styles.jumpMonthGrid}>
+                  {SHORT_MONTHS.map((mLabel, mIdx) => {
+                    const isActiveMonth = mIdx === viewingMonth;
+                    return (
+                      <TouchableOpacity
+                        key={mLabel}
+                        style={[
+                          styles.jumpMonthChip,
+                          isActiveMonth && {
+                            backgroundColor: currentAccent.primaryMuted,
+                            borderColor: currentAccent.primary,
+                          },
+                        ]}
+                        onPress={() => {
+                          haptics.tap();
+                          setViewingMonth(mIdx);
+                          setShowMonthYearJump(false);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Select ${MONTH_NAMES[mIdx]} ${viewingYear}`}
+                      >
+                        <Text
+                          style={[
+                            styles.jumpMonthText,
+                            isActiveMonth && { color: currentAccent.primary, fontWeight: '700' },
+                          ]}
+                        >
+                          {mLabel}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : (
+              <>
             {/* Days of Week Header */}
             <View style={styles.dayOfWeekRow}>
               {DAYS_OF_WEEK.map((d, i) => (
@@ -693,6 +760,8 @@ export const DateRangePickerModal: React.FC<DateRangePickerModalProps> = ({
                 </View>
               ))}
             </View>
+              </>
+            )}
           </View>
         </ScrollView>
 
@@ -881,6 +950,35 @@ const styles = StyleSheet.create({
   monthTitleWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: THEME.radius.full,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+  },
+  jumpGridContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  jumpMonthGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'space-between',
+  },
+  jumpMonthChip: {
+    width: '23%',
+    paddingVertical: 10,
+    borderRadius: THEME.radius.md,
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+  },
+  jumpMonthText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: THEME.colors.textSecondary,
   },
   navArrowBtn: {
     width: 30,

@@ -87,12 +87,19 @@ export const CurrencyPickerModal: React.FC<CurrencyPickerModalProps> = ({
           value={search}
           onChangeText={setSearch}
           autoCapitalize="none"
+          returnKeyType="search"
+          clearButtonMode="while-editing"
           multiline={false}
           numberOfLines={1}
         />
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContent}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
         {/* Preset Currencies (Wide rows, No div box soup, matching group selector) */}
         {filteredCurrencies.map((item) => {
           const isSelected = !isCustom && currentCode === item.code;
@@ -139,6 +146,8 @@ export const CurrencyPickerModal: React.FC<CurrencyPickerModalProps> = ({
               placeholderTextColor={THEME.colors.textMuted}
               maxLength={8}
               autoCapitalize="none"
+              returnKeyType="done"
+              onSubmitEditing={handleApplyCustom}
               numberOfLines={1}
               multiline={false}
             />

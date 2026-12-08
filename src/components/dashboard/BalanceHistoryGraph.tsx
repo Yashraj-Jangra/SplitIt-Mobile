@@ -7,9 +7,10 @@ import {
   ViewStyle,
   StyleProp,
   TouchableOpacity,
-  GestureResponderEvent,
 } from 'react-native';
 import Svg, { Path, Defs, LinearGradient, Stop, Line, Circle } from 'react-native-svg';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 import { TrendingUp, X } from 'lucide-react-native';
 import { THEME } from '../../constants/theme';
 import { useCurrency } from '../../contexts/currency.context';
@@ -105,6 +106,11 @@ export const BalanceHistoryGraph = React.memo(
   }, [onSelectPoint, onScrubbingChange]);
 
   useEffect(() => {
+    setSelectedIndex(null);
+    onSelectPoint?.(null);
+  }, [data]);
+
+  useEffect(() => {
     return () => {
       if (autoDismissTimerRef.current) {
         clearTimeout(autoDismissTimerRef.current);
@@ -195,7 +201,10 @@ export const BalanceHistoryGraph = React.memo(
   const usableHeight = Math.max(10, h - topPadding - bottomPadding);
 
   const points = data.map((item, index) => {
-    const x = horizontalPadding + (index / Math.max(1, ptsCount - 1)) * usableWidth;
+    const x =
+      ptsCount === 1
+        ? horizontalPadding + usableWidth / 2
+        : horizontalPadding + (index / Math.max(1, ptsCount - 1)) * usableWidth;
     const normalizedY = (item.balance - minDomain) / domainSpan;
     const y = topPadding + usableHeight * (1 - normalizedY);
     return { x, y, balance: item.balance };
@@ -252,41 +261,49 @@ export const BalanceHistoryGraph = React.memo(
     }
   };
 
-  const handleGrant = (evt: GestureResponderEvent) => {
+  const handleGestureStart = (touchX: number) => {
     suppressedDragUntilReleaseRef.current = false;
     onScrubbingChange?.(true);
-    updateSelectionFromX(evt.nativeEvent.locationX, true);
+    updateSelectionFromX(touchX, true);
   };
 
-  const handleMove = (evt: GestureResponderEvent) => {
-    updateSelectionFromX(evt.nativeEvent.locationX, false);
+  const handleGestureMove = (touchX: number) => {
+    updateSelectionFromX(touchX, false);
   };
 
-  const handleRelease = () => {
+  const handleGestureEnd = () => {
     suppressedDragUntilReleaseRef.current = false;
     onScrubbingChange?.(false);
   };
 
-  const handleTerminate = () => {
-    suppressedDragUntilReleaseRef.current = false;
-    onScrubbingChange?.(false);
-  };
+  const scrubPan = Gesture.Pan()
+    .activeOffsetX([-4, 4])
+    .failOffsetY([-14, 14])
+    .onBegin((e) => {
+      'worklet';
+      runOnJS(handleGestureStart)(e.x);
+    })
+    .onUpdate((e) => {
+      'worklet';
+      runOnJS(handleGestureMove)(e.x);
+    })
+    .onFinalize(() => {
+      'worklet';
+      runOnJS(handleGestureEnd)();
+    });
+
+  const tapPoint = Gesture.Tap().onEnd((e) => {
+    'worklet';
+    runOnJS(updateSelectionFromX)(e.x, true);
+  });
+
+  const graphGesture = Gesture.Race(scrubPan, tapPoint);
 
   return (
-    <View
-      style={[styles.container, { height }, style]}
-      onLayout={handleLayout}
-      onStartShouldSetResponder={() => true}
-      onMoveShouldSetResponder={() => true}
-      onStartShouldSetResponderCapture={() => true}
-      onMoveShouldSetResponderCapture={() => true}
-      onResponderGrant={handleGrant}
-      onResponderMove={handleMove}
-      onResponderRelease={handleRelease}
-      onResponderTerminate={handleTerminate}
-      onResponderTerminationRequest={() => false}
-    >
-      <Svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} pointerEvents="none">
+    <View style={[styles.container, { height }, style]} onLayout={handleLayout}>
+      <GestureDetector gesture={graphGesture}>
+        <View style={StyleSheet.absoluteFill}>
+          <Svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} pointerEvents="none">
         <Defs>
           {/* Fill Gradient: Fixed green & rose fintech ambient glow */}
           <LinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
@@ -347,6 +364,20 @@ export const BalanceHistoryGraph = React.memo(
             stroke="rgba(255, 255, 255, 0.09)"
             strokeDasharray="3 3"
             strokeWidth={1}
+          />
+        )}
+
+        {/* Single-point visible baseline guide */}
+        {ptsCount === 1 && points[0] && (
+          <Line
+            x1={horizontalPadding}
+            y1={points[0].y}
+            x2={w - horizontalPadding}
+            y2={points[0].y}
+            stroke={lastBalance >= 0 ? GRAPH_GREEN : GRAPH_ROSE}
+            strokeOpacity={0.3}
+            strokeDasharray="4 4"
+            strokeWidth={1.5}
           />
         )}
 
@@ -421,7 +452,9 @@ export const BalanceHistoryGraph = React.memo(
             />
           </>
         )}
-      </Svg>
+          </Svg>
+        </View>
+      </GestureDetector>
 
       {/* Sleek Minimal Floating Tooltip Capsule */}
       {activePoint && activeData && (

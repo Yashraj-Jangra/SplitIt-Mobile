@@ -32,6 +32,7 @@ import { useCurrency } from '../../src/contexts/currency.context';
 import { useAppTheme } from '../../src/contexts/theme.context';
 import { ExpenseImpactCol } from '../../src/components/expenses/ExpenseImpactCol';
 import { CategoryIcon } from '../../src/utils/category-icons';
+import { parseExpenseDisplayDate } from '../../src/utils/date-utils';
 import { haptics } from '../../src/services/haptics.service';
 import { appEventEmitter } from '../../src/services/event-emitter';
 import { TransactionRowSkeleton } from '../../src/components/skeletons/TransactionRowSkeleton';
@@ -98,6 +99,7 @@ export default function ActivityScreen() {
   const handleDismissDemo = async () => {
     haptics.saveSuccess();
     const uid = authUser?.id || '';
+    setLoading(true);
     setIsDemoDismissed(true);
     await demoService.dismissDemoMode(uid);
     groupService.clearCache();
@@ -110,12 +112,14 @@ export default function ActivityScreen() {
     setExpenses([]);
     setSettlements([]);
     await loadData(true);
+    appEventEmitter.emit('data-changed', { type: 'demo_dismissed' });
   };
 
   const loadData = async (forceRefresh = false) => {
+    lastFetchRef.current = Date.now();
     try {
       const [expData, setttData, grpData] = await Promise.all([
-        expenseService.getUserExpenses(50, { forceRefresh }),
+        expenseService.getUserExpenses(Infinity, { forceRefresh }),
         settlementService.getUserSettlements({ forceRefresh }),
         groupService.getUserGroups({ forceRefresh }),
       ]);
@@ -178,6 +182,9 @@ export default function ActivityScreen() {
         setSettlements([]);
         return;
       }
+      if (event?.type === 'demo_dismissed') {
+        setIsDemoDismissed(true);
+      }
       loadData(true);
     });
     return unsubscribe;
@@ -209,8 +216,8 @@ export default function ActivityScreen() {
 
     const combined = [...expEntries, ...setEntries];
     return combined.sort((a, b) => {
-      const timeA = new Date(a.rawDate).getTime() || 0;
-      const timeB = new Date(b.rawDate).getTime() || 0;
+      const timeA = parseExpenseDisplayDate(a.rawDate, a.date)?.getTime() || 0;
+      const timeB = parseExpenseDisplayDate(b.rawDate, b.date)?.getTime() || 0;
       return timeB - timeA;
     });
   }, [expenses, settlements]);
@@ -230,17 +237,34 @@ export default function ActivityScreen() {
     }
 
     const currentUserId = authUser?.id || '';
+    const myFirstName = (authUser?.name || '').trim().split(/\s+/)[0]?.toLowerCase() || '';
     if (roleFilter === 'paid_by_me') {
       result = result.filter((item) => {
         if (item.type === 'expense') {
-          return item.data.yourImpact === 'get' || item.data.paidByName === 'You';
+          const exp = item.data;
+          if (exp.yourImpact === 'get') return true;
+          if ('paidById' in exp && exp.paidById === currentUserId) return true;
+          if (exp.paidByName === 'You') return true;
+          if (myFirstName && (exp.paidByName || '').toLowerCase() === myFirstName && exp.yourImpact === 'none') {
+            return true;
+          }
+          if ('payers' in exp && Array.isArray(exp.payers)) {
+            return exp.payers.some((p: { user?: { uid?: string; id?: string }; userId?: string; id?: string; amount?: number }) => {
+              const pid = p?.user?.uid || p?.user?.id || p?.userId || p?.id;
+              return pid === currentUserId && Number(p?.amount || 0) > 0;
+            });
+          }
+          return false;
         }
         return item.data.payerId === currentUserId || item.data.payerName === 'You';
       });
     } else if (roleFilter === 'split_with_me') {
       result = result.filter((item) => {
         if (item.type === 'expense') {
-          return item.data.yourImpact === 'owe';
+          const exp = item.data;
+          if (exp.yourImpact === 'owe') return true;
+          if (Number(exp.yourOwed || 0) > 0.01) return true;
+          return false;
         }
         return item.data.payeeId === currentUserId || item.data.payeeName === 'You';
       });
@@ -270,13 +294,15 @@ export default function ActivityScreen() {
           const grp = (stl.groupName || '').toLowerCase();
           const notes = (stl.notes || '').toLowerCase();
           const amt = String(stl.amount || '');
+          const keywordMatch =
+            query.length >= 3 && ('settlements'.startsWith(query) || 'payments'.startsWith(query));
           return (
             payer.includes(query) ||
             payee.includes(query) ||
             grp.includes(query) ||
             notes.includes(query) ||
             amt.includes(query) ||
-            'settlement'.includes(query)
+            keywordMatch
           );
         }
       });
@@ -330,6 +356,7 @@ export default function ActivityScreen() {
     setActiveFilter('all');
     setRoleFilter('all');
     setSelectedGroupId('all');
+    setSearchQuery('');
   }, []);
 
   return (
@@ -711,7 +738,7 @@ export default function ActivityScreen() {
                 : 'Shared expenses and settlements will appear here automatically.'}
             </Text>
 
-            {activeFilterCount > 0 && (
+            {(activeFilterCount > 0 || searchQuery.trim().length > 0) && (
               <TouchableOpacity
                 style={[
                   styles.clearFiltersBtn,
@@ -719,6 +746,8 @@ export default function ActivityScreen() {
                 ]}
                 onPress={handleResetAllFilters}
                 activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Reset all search and activity filters"
               >
                 <Text
                   style={[
