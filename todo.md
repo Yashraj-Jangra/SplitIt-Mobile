@@ -1,5 +1,24 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Practical UX & Reliability Fixes Across App & Core (`dev`: `776aca9`..`c713086`)** 🐛 📱 ⚡ 🎨 ✅:
+  - **Analytics, Settlements, Scanner & Expense Forms (`776aca9`, `db91dbc`, `61d617a`, `111a840`)**:
+    - Fixed personal consumption spend share attribution, open comparison windows, and removed hardcoded fetch caps in analytics.
+    - Fixed UPI URL/QR zero-amount omission, return flow, settlement cache invalidation, receipt scanner upload/stack return behavior, and expense edit hydration, local notes ordering, and unsaved-change exit prompts.
+  - **Groups, Budgets, Home, Search, Modals & Charts (`de1b23e`, `40be4e3`, `eb2b79a`)**:
+    - Fixed group uncached offline error retry, leave-group flow, cover uploads, group search `'settlements'` filter typo, Day-31 budget rollover, future-month surplus illusions, `% of cap` bars, and allocation overflow warnings.
+    - Moved chart scrubbing onto native RNGH `GestureDetector`, fixed 1-point timeline baselines, switched Universal Search to full-history debounced virtualized `FlatList`, fixed `BottomSheetModal` reopen race, and fixed calendar preset inclusivity & quick month/year jump.
+  - **AI Chat, Notifications, Support, Auth, Config & Core (`bca0a51`, `8b19206`, `c713086`)**:
+    - Fixed [`app/ai/chat.tsx`](file:///d:/Projects/SplitIt-Mobile/app/ai/chat.tsx) smart auto-scroll (`isNearBottomRef`), inline Retry pill without burning `MAX_USER_CHATS`, budget proposal ledger cache invalidation, and [`AiMarkdownView.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/ai/AiMarkdownView.tsx) code-block protection, tight lists, and internal deep links.
+    - Added in-flight dedup & offline retry views in [`notification.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/notification.service.ts), [`notifications/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/notifications/index.tsx), [`notifications/preferences.tsx`](file:///d:/Projects/SplitIt-Mobile/app/notifications/preferences.tsx) (plus serialized save queue), [`support.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/support.service.ts), [`support/index.tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/index.tsx) (`'closed'` tab filter fix), [`support/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/%5Bid%5D.tsx), [`info/about.tsx`](file:///d:/Projects/SplitIt-Mobile/app/info/about.tsx) (RN `0.88`), and [`delete-account.tsx`](file:///d:/Projects/SplitIt-Mobile/app/legal/delete-account.tsx) Android keyboard padding.
+    - Deferred cold-start notification navigation until auth readiness in [`app/_layout.tsx`](file:///d:/Projects/SplitIt-Mobile/app/_layout.tsx), added mutual locks & password autofill/8-char validation parity across `(auth)` screens, cleaned native Google Sign-In developer error strings, added `useReducedMotion()` guards in [`QuantumLogo.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/brand/QuantumLogo.tsx) & [`OfflineBanner.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/common/OfflineBanner.tsx), removed custom-scheme `autoVerify` from [`app.json`](file:///d:/Projects/SplitIt-Mobile/app.json), and hardened [`packages/core/src`](file:///d:/Projects/SplitIt-Mobile/packages/core/src/categories.ts) keyword specificity, cent-level history diffs, local-date balance history parsing, and sub-cent trend guards.
+  - **Verification**:
+    - `node node_modules/typescript/bin/tsc --noEmit -p packages/core/tsconfig.json`: passed (`exit 0`).
+    - `node node_modules/typescript/bin/tsc --noEmit`: passed (`exit 0`).
+    - `PASSED:13 FAILED:0` across all 13 runtime scratch verification suites (`verify-ai-sse.ts`, `verify-analysis-spend.ts`, `verify-auth-headers.ts`, `verify-budget-utils.ts`, `verify-core-cat-history.ts`, `verify-core-split.ts`, `verify-date-bounds.ts`, `verify-date-utils.ts`, `verify-expense-normalize.ts`, `verify-notification-routes.ts`, `verify-storage.ts`, `verify-swr-dedup.ts`, `verify-upi-url.ts`).
+  - **Planned Next**:
+    - Confirm disposition of pre-existing unstaged edits in [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) (`git status` still shows `M src/components/expenses/SplitOptionsModal.tsx`).
+    - Confirm pushing `dev -> origin/dev` to update PR #2 and running EAS/Android/iOS `v1.3.5` release binary build + `RELEASE.md` verification.
+
 - **Milestone v1.3.5 (Build 11) Release Preparation & Sync** 📌 🚀 🛡️ ✨ ✅:
   - **Working-Tree Cleanup & Split Modal Fix**:
     - Restored 15 stale out-of-band modified files back to clean `HEAD` (`12` whitespace/CRLF-only diffs plus reverted/broken edits in [`app/settlements/[id].tsx`](file:///d:/Projects/SplitIt-Mobile/app/settlements/%5Bid%5D.tsx), [`app/support/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/new.tsx), and [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx)).
