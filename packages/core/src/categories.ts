@@ -106,6 +106,7 @@ export function classifyExpense(
   }
 
   const lowerCaseDescription = description.toLowerCase();
+  let bestMatch: { master: string; sub: string; keywordLength: number } | null = null;
 
   for (const masterCategoryName in (categories || {})) {
     const masterCategory = categories[masterCategoryName];
@@ -122,14 +123,22 @@ export function classifyExpense(
           const suffix = /\w$/.test(trimmed) ? '\\b' : '(?:$|\\s)';
           const keywordRegex = new RegExp(`${prefix}${escaped}${suffix}`, 'i');
           if (keywordRegex.test(lowerCaseDescription)) {
-            return { master: masterCategoryName, sub: subCategoryName };
+            if (!bestMatch || trimmed.length > bestMatch.keywordLength) {
+              bestMatch = {
+                master: masterCategoryName,
+                sub: subCategoryName,
+                keywordLength: trimmed.length,
+              };
+            }
           }
         }
       }
     }
   }
 
-  return { master: 'Uncategorized', sub: 'Other' };
+  return bestMatch
+    ? { master: bestMatch.master, sub: bestMatch.sub }
+    : { master: 'Uncategorized', sub: 'Other' };
 }
 
 export function getMasterCategory(

@@ -19,6 +19,28 @@ export interface BalanceHistoryCalculation {
 }
 
 /**
+ * Parses date strings safely without shifting pure `YYYY-MM-DD` dates across UTC midnight.
+ */
+function parseTransactionDate(raw: string | Date): Date {
+  if (raw instanceof Date) return new Date(raw.getTime());
+  if (typeof raw === 'string') {
+    const dateOnlyMatch = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnlyMatch) {
+      return new Date(
+        Number(dateOnlyMatch[1]),
+        Number(dateOnlyMatch[2]) - 1,
+        Number(dateOnlyMatch[3]),
+        12,
+        0,
+        0,
+        0
+      );
+    }
+  }
+  return new Date(raw);
+}
+
+/**
  * Calculates a rolling daily cumulative net balance history series over N days,
  * along with the chart domain, vertical gradient split offset (at y=0), and trend %.
  */
@@ -39,9 +61,10 @@ export function calculateBalanceHistory(
   const normalizedTransactions: Array<{ date: Date; amount: number }> = [];
 
   for (const t of transactions) {
-    const d = new Date(t.date);
+    const d = parseTransactionDate(t.date);
     if (!isNaN(d.getTime())) {
-      const amt = Number(t.amount) || 0;
+      const rawAmt = Number(t.amount);
+      const amt = Number.isFinite(rawAmt) ? rawAmt : 0;
       normalizedTransactions.push({ date: d, amount: amt });
 
       if (d >= startDate && d <= endDate) {
@@ -110,7 +133,7 @@ export function calculateBalanceHistory(
     .reduce((sum, t) => sum + t.amount, 0);
 
   let trendPercentage = 0;
-  if (Math.abs(priorWindowBalance) > 0) {
+  if (Math.abs(priorWindowBalance) >= 0.01) {
     trendPercentage = parseFloat(
       (((currentWindowBalance - priorWindowBalance) / Math.abs(priorWindowBalance)) * 100).toFixed(1)
     );
