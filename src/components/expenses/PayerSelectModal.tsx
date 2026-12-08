@@ -24,6 +24,7 @@ import { ArrowLeft, Check, AlertCircle, Sparkles } from 'lucide-react-native';
 import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../common/KeyboardStickyBottomBar';
 import { calculateEqualAmounts } from '@splitit/core';
+import { sanitizeCurrencyAmountInput } from '../../utils/expense-normalize';
 import { THEME } from '../../constants/theme';
 import { useCurrency } from '../../contexts/currency.context';
 import { haptics } from '../../services/haptics.service';
@@ -226,14 +227,7 @@ export function PayerSelectModal({
 
   const handleAmountChange = (userId: string, text: string) => {
     setErrorMessage(null);
-    let cleaned = text.replace(/[^0-9.]/g, '');
-    const parts = cleaned.split('.');
-    if (parts.length > 2) {
-      cleaned = parts[0] + '.' + parts.slice(1).join('');
-    }
-    if (parts.length === 2 && parts[1].length > 2) {
-      cleaned = `${parts[0]}.${parts[1].slice(0, 2)}`;
-    }
+    const cleaned = sanitizeCurrencyAmountInput(text);
     setSelectedPayers((prev) => ({ ...prev, [userId]: true }));
     setPayerAmounts((prev) => ({
       ...prev,
@@ -607,6 +601,7 @@ export function PayerSelectModal({
                             returnKeyType="done"
                             value={isSelected ? val : '0.00'}
                             editable={isSelected}
+                            selectTextOnFocus={isSelected}
                             onChangeText={(t) => handleAmountChange(m.id, t)}
                           />
                         </View>

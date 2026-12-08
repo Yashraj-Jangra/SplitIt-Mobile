@@ -305,61 +305,61 @@ export const expenseService = {
         }
 
         const mapped: UserTransactionItem[] = raw.map((e: any) => {
-        const firstPayer = e.payers?.[0];
-        const payerId = firstPayer?.user?.uid || firstPayer?.userId || e.expenseCreatorId || '';
-        const payerName = payerId === currentUserId
-          ? 'You'
-          : (firstPayer?.user?.firstName
-            ? `${firstPayer.user.firstName} ${firstPayer.user.lastName || ''}`.trim()
-            : firstPayer?.user?.name || e.expenseCreator?.firstName || 'Member');
+          const firstPayer = e.payers?.[0];
+          const payerId = firstPayer?.user?.uid || firstPayer?.userId || e.expenseCreatorId || '';
+          const payerName = payerId === currentUserId
+            ? 'You'
+            : (firstPayer?.user?.firstName
+              ? `${firstPayer.user.firstName} ${firstPayer.user.lastName || ''}`.trim()
+              : firstPayer?.user?.name || e.expenseCreator?.firstName || 'Member');
 
-        const myParticipants = (e.participants || []).filter(
-          (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
-        );
-        const myPayers = (e.payers || []).filter(
-          (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
-        );
+          const myParticipants = (e.participants || []).filter(
+            (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
+          );
+          const myPayers = (e.payers || []).filter(
+            (p: any) => (p.user?.uid || p.userId || p.id) === currentUserId
+          );
 
-        const myPaid = myPayers.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
-        const myOwed = myParticipants.reduce((sum: number, p: any) => sum + (Number(p.amountOwed) || 0), 0);
-        const isPayer = myPayers.length > 0 || myPaid > 0;
-        const isParticipant = myParticipants.length > 0;
+          const myPaid = myPayers.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+          const myOwed = myParticipants.reduce((sum: number, p: any) => sum + (Number(p.amountOwed) || 0), 0);
+          const isPayer = myPayers.length > 0 || myPaid > 0;
+          const isParticipant = myParticipants.length > 0;
 
-        const net = myPaid - myOwed;
-        let yourShare = 0;
-        let yourImpact: 'get' | 'owe' | 'none' = 'none';
-        let userShareStatus: 'lent' | 'owe' | 'no_balance' | 'not_involved' = 'not_involved';
+          const net = myPaid - myOwed;
+          let yourShare = 0;
+          let yourImpact: 'get' | 'owe' | 'none' = 'none';
+          let userShareStatus: 'lent' | 'owe' | 'no_balance' | 'not_involved' = 'not_involved';
 
-        if (net > 0.01) {
-          yourShare = net;
-          yourImpact = 'get';
-          userShareStatus = 'lent';
-        } else if (net < -0.01) {
-          yourShare = Math.abs(net);
-          yourImpact = 'owe';
-          userShareStatus = 'owe';
-        } else if (isPayer || isParticipant) {
-          yourShare = 0;
-          yourImpact = 'none';
-          userShareStatus = 'no_balance';
-        } else {
-          yourShare = 0;
-          yourImpact = 'none';
-          userShareStatus = 'not_involved';
-        }
+          if (net > 0.01) {
+            yourShare = net;
+            yourImpact = 'get';
+            userShareStatus = 'lent';
+          } else if (net < -0.01) {
+            yourShare = Math.abs(net);
+            yourImpact = 'owe';
+            userShareStatus = 'owe';
+          } else if (isPayer || isParticipant) {
+            yourShare = 0;
+            yourImpact = 'none';
+            userShareStatus = 'no_balance';
+          } else {
+            yourShare = 0;
+            yourImpact = 'none';
+            userShareStatus = 'not_involved';
+          }
 
-        const rawDate = safeValidDate(e.date, e.createdAt);
-        const formattedDate = rawDate.toLocaleDateString('en-IN', {
-          month: 'short',
-          day: 'numeric',
-        });
+          const rawDate = safeValidDate(e.date, e.createdAt);
+          const formattedDate = rawDate.toLocaleDateString('en-IN', {
+            month: 'short',
+            day: 'numeric',
+          });
 
-        const subCategory = typeof e.category === 'string' ? e.category : e.category?.sub || 'Other';
-        const masterCategory =
-          e.masterCategory ||
-          (typeof e.category === 'object' ? e.category?.master : undefined) ||
-          settingsService.getMasterCategory(subCategory) ||
-          'Uncategorized';
+          const subCategory = typeof e.category === 'string' ? e.category : e.category?.sub || 'Other';
+          const masterCategory =
+            e.masterCategory ||
+            (typeof e.category === 'object' ? e.category?.master : undefined) ||
+            settingsService.getMasterCategory(subCategory) ||
+            'Uncategorized';
 
         return {
           id: e.id,
@@ -386,9 +386,9 @@ export const expenseService = {
         };
       });
 
-      if (mapped.length > 0) {
-        await demoService.dismissDemoMode(currentUserId);
-      }
+        if (mapped.length > 0) {
+          await demoService.dismissDemoMode(currentUserId);
+        }
 
         // Persist user transactions for instant offline rendering
         _cachedUserExpenses = mapped;
@@ -587,9 +587,10 @@ export const expenseService = {
                   } else if (p.type === 'unknown' && p.text) {
                     changesList.push({
                       field: ch.field,
-                      from: p.text,
+                      from: '',
                       to: '',
                       type: 'changed',
+                      detail: p.text,
                     });
                   }
                 }
@@ -656,7 +657,7 @@ export const expenseService = {
               _commentsCache.set(expenseId, recoveredComments);
             }
           }
-          const allLogs = deduplicateExpenseLogs([...parsedLogs, ...comments]);
+          const allLogs = deduplicateExpenseLogs([...[...comments].reverse(), ...parsedLogs]);
 
           // Resolve group name if not on expense object
           let resolvedGroupName = e.groupName;
@@ -765,11 +766,11 @@ export const expenseService = {
             rawParticipants: hasRawParticipants
               ? matchedExpense.participants
               : (groupDetails.members || []).map((m) => ({
-                  userId: m.id,
-                  name: m.name,
-                  avatarUrl: m.avatarUrl,
-                  amountOwed: Number((defaultAmount / Math.max(1, groupDetails.members.length)).toFixed(2)),
-                })),
+                userId: m.id,
+                name: m.name,
+                avatarUrl: m.avatarUrl,
+                amountOwed: Number((defaultAmount / Math.max(1, groupDetails.members.length)).toFixed(2)),
+              })),
             currentUserId,
             currencySymbol: activeSym,
           });
@@ -840,6 +841,7 @@ export const expenseService = {
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
         return { success: false, error: data.error || `HTTP ${res.status}` };
       }
 
@@ -962,6 +964,7 @@ export const expenseService = {
         return true;
       }
 
+      notifyUnauthorizedIfNeeded(res.status, token);
       return false;
     } catch {
       return false;

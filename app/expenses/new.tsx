@@ -34,14 +34,18 @@ import {
   Search,
   Star,
   Trash2,
+  AlertCircle,
+  RotateCcw,
 } from 'lucide-react-native';
 import { THEME } from '../../src/constants/theme';
 import {
   calculateSplitAmounts,
+  calculateAmountsPercentages,
   validateSplit,
   MasterCategory,
   SplitType,
 } from '@splitit/core';
+import { sanitizeCurrencyAmountInput } from '../../src/utils/expense-normalize';
 import { groupService, GroupListItem } from '../../src/services/group.service';
 import { expenseService } from '../../src/services/expense.service';
 import { authService } from '../../src/services/auth.service';
@@ -113,6 +117,11 @@ export default function NewExpenseModal() {
   const expandAnim = useRef(new Animated.Value(0)).current;
   const amountInputRef = useRef<TextInputInstance>(null);
   const [isClosing, setIsClosing] = useState(false);
+  const isClosingRef = useRef(false);
+  const isSavingRef = useRef(false);
+  const hasUnsavedChangesRef = useRef(false);
+  const isEditModeRef = useRef(isEditMode);
+  isEditModeRef.current = isEditMode;
 
   useEffect(() => {
     Animated.spring(expandAnim, {
@@ -124,8 +133,9 @@ export default function NewExpenseModal() {
     }).start();
   }, []);
 
-  const handleClose = useCallback(() => {
-    if (isClosing) return;
+  const performClose = useCallback(() => {
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
     setIsClosing(true);
     haptics.tap();
     Animated.timing(expandAnim, {
@@ -136,7 +146,29 @@ export default function NewExpenseModal() {
     }).start(() => {
       router.back();
     });
-  }, [isClosing]);
+  }, [expandAnim, router]);
+
+  const handleClose = useCallback(
+    (options?: { skipConfirm?: boolean }) => {
+      if (isClosingRef.current || isSavingRef.current) return;
+      if (!options?.skipConfirm && hasUnsavedChangesRef.current) {
+        haptics.warning();
+        Alert.alert(
+          'Discard Changes?',
+          isEditModeRef.current
+            ? 'You have unsaved edits to this expense.'
+            : 'Discard this unsaved expense?',
+          [
+            { text: 'Keep Editing', style: 'cancel' },
+            { text: 'Discard', style: 'destructive', onPress: performClose },
+          ]
+        );
+        return;
+      }
+      performClose();
+    },
+    [performClose]
+  );
 
   useEffect(() => {
     const onBackPress = () => {
@@ -199,6 +231,8 @@ export default function NewExpenseModal() {
   const oldAmountRef = React.useRef<number>(0);
   const [initialSnapshot, setInitialSnapshot] = useState<FormSnapshot | null>(null);
   const [isLoadingExisting, setIsLoadingExisting] = useState<boolean>(isEditMode);
+  const [editLoadError, setEditLoadError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
   const [categories, setCategories] = useState<Record<string, MasterCategory>>(() =>
     settingsService.getCachedExpenseCategories()
@@ -211,7 +245,7 @@ export default function NewExpenseModal() {
     return params.category;
   }, [params.category]);
 
-  const [amount, setAmount] = useState(params.amount || '');
+  const [amount, setAmount] = useState(() => sanitizeCurrencyAmountInput(params.amount || ''));
   const [description, setDescription] = useState(params.description || '');
   const [category, setCategory] = useState(initialCategory);
   const [masterCategory, setMasterCategory] = useState(() =>
@@ -331,9 +365,7 @@ export default function NewExpenseModal() {
         candidateGroup.members.map((m) => ({
           id: m.id,
           name: m.name,
-          avatarUrl:
-            m.avatarUrl ||
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=120&auto=format&fit=crop',
+          avatarUrl: m.avatarUrl || undefined,
           selected: true,
           shares: 1,
           percentage: 0,
@@ -351,9 +383,7 @@ export default function NewExpenseModal() {
             return freshMembers.map((m) => ({
               id: m.id,
               name: m.name,
-              avatarUrl:
-                m.avatarUrl ||
-                'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=120&auto=format&fit=crop',
+              avatarUrl: m.avatarUrl || undefined,
               selected: true,
               shares: 1,
               percentage: 0,
@@ -366,9 +396,7 @@ export default function NewExpenseModal() {
             return {
               id: m.id,
               name: m.name,
-              avatarUrl:
-                m.avatarUrl ||
-                'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=120&auto=format&fit=crop',
+              avatarUrl: m.avatarUrl || undefined,
               selected: existing ? existing.selected : true,
               shares: existing?.shares ?? 1,
               percentage: existing?.percentage ?? 0,
@@ -405,6 +433,7 @@ export default function NewExpenseModal() {
 
         if (isEditMode && expenseId) {
           setIsLoadingExisting(true);
+          setEditLoadError(null);
           // Revalidate authoritative server details first so split ratios, dates & receipts aren't hydrated from stale summary caches
           const [fresh, cached] = await Promise.all([
             expenseService.getExpenseDetails(expenseId, params.groupId),
@@ -416,7 +445,7 @@ export default function NewExpenseModal() {
             const targetGroupId = exp.groupId || params.groupId || '';
             setSelectedGroupId(targetGroupId);
             oldAmountRef.current = exp.amount;
-            setAmount(String(exp.amount));
+            setAmount(sanitizeCurrencyAmountInput(String(exp.amount)));
             setDescription(exp.title);
             setNotes(exp.notes || '');
             if (exp.notes) setShowNotesInput(true);
@@ -450,6 +479,29 @@ export default function NewExpenseModal() {
                 name: p.name,
                 avatarUrl: p.avatarUrl,
               }));
+            } else {
+              // Preserve removed members referenced on this historical expense
+              const seenIds = new Set(groupMemberList.map((m) => m.id));
+              for (const ep of exp.participants || []) {
+                if (ep.userId && !seenIds.has(ep.userId)) {
+                  seenIds.add(ep.userId);
+                  groupMemberList.push({
+                    id: ep.userId,
+                    name: ep.name || 'Former Member',
+                    avatarUrl: ep.avatarUrl,
+                  });
+                }
+              }
+              for (const ep of exp.payers || []) {
+                if (ep.userId && !seenIds.has(ep.userId)) {
+                  seenIds.add(ep.userId);
+                  groupMemberList.push({
+                    id: ep.userId,
+                    name: ep.name || 'Former Member',
+                    avatarUrl: ep.avatarUrl,
+                  });
+                }
+              }
             }
 
             const normSplit: SplitType =
@@ -460,20 +512,36 @@ export default function NewExpenseModal() {
                   : (exp.splitType as SplitType) || 'equally';
             setSplitMode(normSplit);
 
+            const primaryPayerId = exp.payers?.[0]?.userId || exp.paidById || curId;
+            const selectedExpParticipants = (exp.participants || []).filter((p) => p.userId);
+            const payerSelectedIdx = selectedExpParticipants.findIndex((p) => p.userId === primaryPayerId);
+            const fallbackPercentages =
+              normSplit === 'by_percentage' && exp.amount > 0 && selectedExpParticipants.length > 0
+                ? calculateAmountsPercentages(
+                    selectedExpParticipants.map((p) => p.amountOwed || 0),
+                    exp.amount,
+                    payerSelectedIdx >= 0 ? payerSelectedIdx : 0
+                  )
+                : [];
+            const fallbackPctById = new Map<string, number>();
+            selectedExpParticipants.forEach((p, idx) => {
+              if (fallbackPercentages[idx] !== undefined) {
+                fallbackPctById.set(p.userId, fallbackPercentages[idx]);
+              }
+            });
+
             const mappedParticipants: SplitParticipantItem[] = groupMemberList.map((m) => {
               const matched = exp.participants.find((p) => p.userId === m.id);
               const inferredPct =
                 matched?.percentage !== undefined
                   ? matched.percentage
-                  : normSplit === 'by_percentage' && exp.amount > 0 && matched
-                    ? parseFloat(((matched.amountOwed / exp.amount) * 100).toFixed(2))
+                  : normSplit === 'by_percentage' && matched
+                    ? fallbackPctById.get(m.id) ?? 0
                     : 0;
               return {
                 id: m.id,
                 name: m.name,
-                avatarUrl:
-                  m.avatarUrl ||
-                  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=120&auto=format&fit=crop',
+                avatarUrl: m.avatarUrl || undefined,
                 selected: !!matched,
                 shares: matched?.shares && matched.shares > 0 ? matched.shares : 1,
                 percentage: inferredPct,
@@ -519,8 +587,10 @@ export default function NewExpenseModal() {
               participants: mappedParticipants.map((p) => ({ ...p })),
               receiptImageUrl: exp.receiptImageUrl || '',
             });
+          } else if (isMounted) {
+            setEditLoadError('Could not load expense details. Check your connection and try again.');
           }
-          setIsLoadingExisting(false);
+          if (isMounted) setIsLoadingExisting(false);
         } else {
           // Normal Create Mode initialization
           const savedDefault = await groupService.getDefaultGroupId();
@@ -539,7 +609,12 @@ export default function NewExpenseModal() {
           }
         }
       } catch (err) {
-        if (isMounted) setIsLoadingExisting(false);
+        if (isMounted) {
+          setIsLoadingExisting(false);
+          if (isEditMode) {
+            setEditLoadError('Could not load expense details. Check your connection and try again.');
+          }
+        }
       }
     };
     init();
@@ -552,7 +627,9 @@ export default function NewExpenseModal() {
 
     const unsubScanned = appEventEmitter.on('RECEIPT_SCANNED', (scanPayload: any) => {
       if (!isMounted || !scanPayload) return;
-      if (scanPayload.amount !== undefined) setAmount(String(scanPayload.amount));
+      if (scanPayload.amount !== undefined) {
+        setAmount(sanitizeCurrencyAmountInput(String(scanPayload.amount)));
+      }
       if (scanPayload.description) setDescription(String(scanPayload.description));
       if (scanPayload.category) {
         const sub = scanPayload.category.toLowerCase() === 'others' ? 'Other' : scanPayload.category;
@@ -577,7 +654,7 @@ export default function NewExpenseModal() {
       unsub();
       unsubScanned();
     };
-  }, [expenseId, params.groupId]);
+  }, [expenseId, params.groupId, reloadToken]);
 
   // Fetch dynamic categories from website settings on mount
   useEffect(() => {
@@ -618,7 +695,13 @@ export default function NewExpenseModal() {
     [participants]
   );
 
-  const numAmount = parseFloat(amount) || 0;
+  const cleanedAmount = useMemo(() => sanitizeCurrencyAmountInput(amount), [amount]);
+  const numAmount = useMemo(
+    () => Math.round((parseFloat(cleanedAmount) || 0) * 100) / 100,
+    [cleanedAmount]
+  );
+
+  // Also include numAmount inside hasChanges dependency list cleanly
 
   // Split calculation via @splitit/core
   const splitBreakdown = useMemo<Record<string, number>>(() => {
@@ -644,6 +727,42 @@ export default function NewExpenseModal() {
       return Object.fromEntries(selectedParticipants.map((p) => [p.id, share]));
     }
   }, [numAmount, selectedParticipants.length, participants, splitMode, payerType, singlePayerId, currentUserId]);
+
+  const splitMismatch = useMemo(() => {
+    if (numAmount <= 0 || selectedParticipants.length === 0) return null;
+    const validation = validateSplit({
+      totalAmount: numAmount,
+      splitType: splitMode,
+      participants: selectedParticipants.map((p) => ({
+        userId: p.id,
+        selected: p.selected,
+        shares: p.shares || 1,
+        percentage: p.percentage || 0,
+        amountOwed: splitBreakdown[p.id] || 0,
+      })),
+      multiPayerAmounts: payerType === 'multiple' ? multiPayers.map((p) => p.amount || 0) : undefined,
+    });
+    if (!validation) return null;
+    if (validation.field === 'payers') {
+      return {
+        target: 'payers' as const,
+        message: `Paid ${formatCurrency(validation.totalPaid)} ≠ ${formatCurrency(validation.totalAmount)}`,
+        actionLabel: 'Adjust',
+      };
+    }
+    if (validation.kind === 'percentage') {
+      return {
+        target: 'split' as const,
+        message: `Percentages total ${validation.totalPercentage.toFixed(1)}% ≠ 100%`,
+        actionLabel: 'Open Split',
+      };
+    }
+    return {
+      target: 'split' as const,
+      message: `Split ${formatCurrency(validation.totalOwed)} ≠ ${formatCurrency(validation.totalAmount)}`,
+      actionLabel: 'Open Split',
+    };
+  }, [numAmount, selectedParticipants, splitMode, splitBreakdown, payerType, multiPayers, formatCurrency]);
 
   const paidByText = useMemo(() => {
     if (payerType === 'single') {
@@ -679,6 +798,7 @@ export default function NewExpenseModal() {
   const summarySubtext = useMemo(() => {
     if (numAmount <= 0) return 'Enter an amount to see your share.';
     if (selectedParticipants.length === 0) return 'Select a person to split.';
+    if (splitMismatch) return 'Totals need to balance before saving.';
 
     const userPaid =
       payerType === 'single'
@@ -691,9 +811,9 @@ export default function NewExpenseModal() {
     const net = userPaid - userOwed;
 
     if (Math.abs(net) < 0.01) return 'You are all square.';
-    if (net > 0) return `You get back ${currencySymbol}${net.toFixed(2)}`;
-    return `You owe ${currencySymbol}${Math.abs(net).toFixed(2)}`;
-  }, [numAmount, selectedParticipants.length, payerType, singlePayerId, currentUserId, multiPayers, splitBreakdown, currencySymbol]);
+    if (net > 0) return `You get back ${formatCurrency(net)}`;
+    return `You owe ${formatCurrency(Math.abs(net))}`;
+  }, [numAmount, selectedParticipants.length, splitMismatch, payerType, singlePayerId, currentUserId, multiPayers, splitBreakdown, formatCurrency]);
 
   const activeGroup = useMemo(() => {
     return groups.find((g) => g.id === selectedGroupId) || groups[0];
@@ -730,8 +850,16 @@ export default function NewExpenseModal() {
 
   const handleSelectGroup = async (groupId: string) => {
     haptics.tap();
+    const isChangingGroup = groupId !== selectedGroupId;
     setSelectedGroupId(groupId);
     setShowGroupModal(false);
+
+    if (isChangingGroup && !isEditMode) {
+      setPayerType('single');
+      setSinglePayerId(currentUserId);
+      setMultiPayers([]);
+      setSplitMode('equally');
+    }
 
     if (isDefaultGroupChecked && !isEditMode) {
       groupService.setDefaultGroupId(groupId);
@@ -755,7 +883,9 @@ export default function NewExpenseModal() {
     if (!isEditMode) return true;
     if (!initialSnapshot) return false;
 
-    if (amount.trim() !== initialSnapshot.amount.trim()) return true;
+    const snapshotNumAmount =
+      Math.round((parseFloat(sanitizeCurrencyAmountInput(initialSnapshot.amount)) || 0) * 100) / 100;
+    if (Math.abs(numAmount - snapshotNumAmount) > 0.005) return true;
     if (description.trim() !== initialSnapshot.description.trim()) return true;
     if (category !== initialSnapshot.category) return true;
     if (masterCategory !== initialSnapshot.masterCategory) return true;
@@ -794,7 +924,7 @@ export default function NewExpenseModal() {
   }, [
     isEditMode,
     initialSnapshot,
-    amount,
+    numAmount,
     description,
     category,
     masterCategory,
@@ -809,7 +939,12 @@ export default function NewExpenseModal() {
     receiptImageUrl,
   ]);
 
+  hasUnsavedChangesRef.current = isEditMode
+    ? hasChanges
+    : Boolean(cleanedAmount || description.trim() || notes.trim() || receiptImageUrl);
+
   const handleSave = async () => {
+    if (isSavingRef.current || isClosingRef.current || isUploadingReceipt) return;
     if (!requireOnline(isEditMode ? 'edit this expense' : 'create an expense')) return;
     if (!description.trim()) {
       haptics.error();
@@ -871,6 +1006,7 @@ export default function NewExpenseModal() {
       return;
     }
 
+    isSavingRef.current = true;
     setIsSaving(true);
     try {
       const payersPayload =
@@ -902,7 +1038,8 @@ export default function NewExpenseModal() {
 
         if (res.success) {
           haptics.saveSuccess();
-          handleClose();
+          isSavingRef.current = false;
+          handleClose({ skipConfirm: true });
         } else {
           haptics.error();
           Alert.alert('Error', res.error || 'Failed to update expense.');
@@ -924,7 +1061,8 @@ export default function NewExpenseModal() {
 
         if (res.success) {
           haptics.saveSuccess();
-          handleClose();
+          isSavingRef.current = false;
+          handleClose({ skipConfirm: true });
         } else {
           haptics.error();
           Alert.alert('Error', res.error || 'Failed to record expense.');
@@ -934,6 +1072,7 @@ export default function NewExpenseModal() {
       haptics.error();
       Alert.alert('Error', e.message || 'An unexpected error occurred.');
     } finally {
+      isSavingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -945,6 +1084,43 @@ export default function NewExpenseModal() {
           <View style={styles.loadingContainer}>
             <QuantumSpinner size={36} color={currentAccent.primary} />
             <Text style={styles.loadingText}>Loading expense details...</Text>
+          </View>
+        </SafeAreaView>
+      </View>
+    );
+  }
+
+  if (isEditMode && editLoadError) {
+    return (
+      <View style={styles.rootWrapper}>
+        <SafeAreaView style={styles.container} edges={['top']}>
+          <View style={styles.header}>
+            <TouchableOpacity
+              onPress={() => handleClose({ skipConfirm: true })}
+              style={styles.closeBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Close edit expense"
+            >
+              <X size={20} color={THEME.colors.textSecondary} />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>Edit expense</Text>
+            <View style={styles.headerRightPlaceholder} />
+          </View>
+          <View style={styles.loadingContainer}>
+            <AlertCircle size={32} color={THEME.colors.critical} />
+            <Text style={styles.editErrorText}>{editLoadError}</Text>
+            <TouchableOpacity
+              style={[styles.editRetryBtn, { backgroundColor: currentAccent.primary }]}
+              onPress={() => {
+                haptics.tap();
+                setReloadToken((t) => t + 1);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading expense"
+            >
+              <RotateCcw size={15} color={THEME.colors.primaryForeground} />
+              <Text style={styles.editRetryBtnText}>Retry</Text>
+            </TouchableOpacity>
           </View>
         </SafeAreaView>
       </View>
@@ -996,9 +1172,11 @@ export default function NewExpenseModal() {
               {/* Sleek Minimal Header */}
               <View style={styles.header}>
                 <TouchableOpacity
-                  onPress={handleClose}
+                  onPress={() => handleClose()}
                   style={styles.closeBtn}
                   activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close expense form"
                 >
                   <X size={20} color={THEME.colors.textSecondary} />
                 </TouchableOpacity>
@@ -1127,12 +1305,16 @@ export default function NewExpenseModal() {
                         ref={amountInputRef}
                         style={styles.amountUnderlineInput}
                         value={amount}
-                        onChangeText={setAmount}
+                        onChangeText={(t) => setAmount(sanitizeCurrencyAmountInput(t))}
+                        onBlur={() =>
+                          setAmount((prev) => (prev.endsWith('.') ? prev.slice(0, -1) : prev))
+                        }
                         placeholder="0.00"
                         placeholderTextColor={THEME.colors.textMuted}
                         keyboardType="decimal-pad"
                         returnKeyType="done"
-                        autoFocus={!isEditMode}
+                        selectTextOnFocus
+                        autoFocus={!isEditMode && !showGroupModal && Boolean(selectedGroupId || params.groupId)}
                       />
                     </View>
                   </View>
@@ -1145,6 +1327,10 @@ export default function NewExpenseModal() {
                     <TouchableOpacity
                       onPress={() => {
                         haptics.tap();
+                        if (participants.length === 0) {
+                          setShowGroupModal(true);
+                          return;
+                        }
                         setShowPayerModal(true);
                       }}
                       style={styles.sentenceTriggerPill}
@@ -1159,6 +1345,10 @@ export default function NewExpenseModal() {
                     <TouchableOpacity
                       onPress={() => {
                         haptics.tap();
+                        if (participants.length === 0) {
+                          setShowGroupModal(true);
+                          return;
+                        }
                         if (!numAmount || numAmount <= 0) {
                           haptics.warning();
                           Alert.alert('Amount Required', 'Please enter an expense amount greater than 0 before adjusting split options.');
@@ -1175,6 +1365,26 @@ export default function NewExpenseModal() {
                   </View>
 
                   <Text style={styles.sentenceSubtext}>({summarySubtext})</Text>
+                  {splitMismatch && (
+                    <TouchableOpacity
+                      style={styles.splitMismatchPill}
+                      onPress={() => {
+                        haptics.tap();
+                        if (splitMismatch.target === 'payers') {
+                          setShowPayerModal(true);
+                        } else {
+                          setShowSplitModal(true);
+                        }
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel={splitMismatch.message}
+                    >
+                      <AlertCircle size={13} color={THEME.colors.warning} />
+                      <Text style={styles.splitMismatchText}>{splitMismatch.message}</Text>
+                      <Text style={styles.splitMismatchAction}>{splitMismatch.actionLabel}</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 {/* Member Participant Rings ("Split with") */}
@@ -1205,7 +1415,15 @@ export default function NewExpenseModal() {
                             member.selected ? [styles.avatarRingActive, { borderColor: currentAccent.primary }] : styles.avatarRingMuted,
                           ]}
                         >
-                          <Image source={{ uri: member.avatarUrl }} style={styles.avatarImg} />
+                          {member.avatarUrl ? (
+                            <Image source={{ uri: member.avatarUrl }} style={styles.avatarImg} />
+                          ) : (
+                            <View style={styles.avatarInitialCircle}>
+                              <Text style={styles.avatarInitialText}>
+                                {(member.name || 'M').trim().charAt(0).toUpperCase()}
+                              </Text>
+                            </View>
+                          )}
                           {member.selected && (
                             <View style={[styles.checkBadge, { backgroundColor: currentAccent.primary }]}>
                               <Check size={9} color={THEME.colors.primaryForeground} strokeWidth={3} />
@@ -1356,14 +1574,21 @@ export default function NewExpenseModal() {
                       ? !hasChanges
                         ? 'No changes to save'
                         : numAmount > 0
-                          ? `Save Changes (${currencySymbol}${numAmount.toLocaleString('en-IN')})`
+                          ? `Save Changes (${formatCurrency(numAmount)})`
                           : 'Save Changes'
                       : numAmount > 0
-                        ? `Record ${currencySymbol}${numAmount.toLocaleString('en-IN')} Expense`
+                        ? `Record ${formatCurrency(numAmount)} Expense`
                         : 'Enter Amount to Save'
                   }
                   onPress={handleSave}
-                  disabled={!description.trim() || numAmount <= 0 || isSaving || (isEditMode && !hasChanges)}
+                  disabled={
+                    !description.trim() ||
+                    numAmount <= 0 ||
+                    isSaving ||
+                    isUploadingReceipt ||
+                    isClosing ||
+                    (isEditMode && !hasChanges)
+                  }
                   loading={isSaving}
                   variant={isEditMode && !hasChanges ? 'unchanged' : 'primary'}
                   accessibilityLabel="Record Expense"
@@ -1441,6 +1666,8 @@ export default function NewExpenseModal() {
                     placeholderTextColor={THEME.colors.textMuted}
                     value={groupSearch}
                     onChangeText={setGroupSearch}
+                    returnKeyType="search"
+                    clearButtonMode="while-editing"
                   />
                 </View>
 
@@ -1500,6 +1727,8 @@ export default function NewExpenseModal() {
                     placeholderTextColor={THEME.colors.textMuted}
                     value={categorySearch}
                     onChangeText={setCategorySearch}
+                    returnKeyType="search"
+                    clearButtonMode="while-editing"
                   />
                 </View>
 
@@ -1977,6 +2206,30 @@ const styles = StyleSheet.create({
     color: THEME.colors.textMuted,
     marginTop: 4,
   },
+  splitMismatchPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: THEME.radius.full,
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.35)',
+  },
+  splitMismatchText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: THEME.colors.warning,
+  },
+  splitMismatchAction: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: THEME.colors.text,
+    textTransform: 'uppercase',
+    marginLeft: 2,
+  },
 
   /* Participant Rings Section */
   sectionContainer: {
@@ -2027,6 +2280,19 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     borderRadius: 24,
+  },
+  avatarInitialCircle: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 24,
+    backgroundColor: THEME.colors.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitialText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: THEME.colors.text,
   },
   checkBadge: {
     position: 'absolute',
@@ -2139,6 +2405,27 @@ const styles = StyleSheet.create({
   loadingText: {
     fontSize: 14,
     color: THEME.colors.textMuted,
+  },
+  editErrorText: {
+    fontSize: 14,
+    color: THEME.colors.textSecondary,
+    textAlign: 'center',
+    paddingHorizontal: 32,
+    lineHeight: 20,
+  },
+  editRetryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: THEME.radius.md,
+    marginTop: 4,
+  },
+  editRetryBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: THEME.colors.primaryForeground,
   },
   unchangedPillWrap: {
     flexDirection: 'row',

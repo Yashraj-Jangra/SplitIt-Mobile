@@ -17,25 +17,40 @@ export interface NormalizedDetailParticipant {
   percentage?: number;
 }
 
+const isValidNamePart = (value: unknown): value is string => {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+  return trimmed !== '' && lower !== 'undefined' && lower !== 'null';
+};
+
 export function resolveNormalizedPersonName(
   rawObj: any,
   userId: string,
   currentUserId: string
 ): string {
-  if (rawObj?.user?.firstName) {
-    return `${rawObj.user.firstName} ${rawObj.user.lastName || ''}`.trim();
+  const first = isValidNamePart(rawObj?.user?.firstName) ? rawObj.user.firstName.trim() : '';
+  const last = isValidNamePart(rawObj?.user?.lastName) ? rawObj.user.lastName.trim() : '';
+  if (first || last) {
+    return `${first} ${last}`.trim();
   }
   const candidate = rawObj?.user?.name ?? rawObj?.name;
-  if (
-    typeof candidate === 'string' &&
-    candidate.trim() !== '' &&
-    candidate.trim().toLowerCase() !== 'undefined' &&
-    candidate.trim().toLowerCase() !== 'null'
-  ) {
+  if (isValidNamePart(candidate)) {
     return candidate.trim();
   }
   return userId && userId === currentUserId ? 'You' : 'Member';
 }
+
+const toFiniteNumber = (value: unknown): number => {
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : 0;
+};
+
+const toOptionalFiniteNumber = (value: unknown): number | undefined => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : undefined;
+};
 
 export function normalizeDetailPayers(
   rawPayers: any[] | undefined,
@@ -44,8 +59,7 @@ export function normalizeDetailPayers(
   if (!Array.isArray(rawPayers)) return [];
   return rawPayers.map((p: any) => {
     const uid = p?.user?.uid || p?.user?.id || p?.userId || p?.id || '';
-    const amount =
-      typeof p?.amount === 'number' && !isNaN(p.amount) ? p.amount : Number(p?.amount || 0);
+    const amount = toFiniteNumber(p?.amount);
     return {
       userId: uid,
       name: resolveNormalizedPersonName(p, uid, currentUserId),
@@ -62,23 +76,9 @@ export function normalizeDetailParticipants(
   if (!Array.isArray(rawParticipants)) return [];
   return rawParticipants.map((p: any) => {
     const uid = p?.user?.uid || p?.user?.id || p?.userId || p?.id || '';
-    const amountOwed =
-      typeof p?.amountOwed === 'number' && !isNaN(p.amountOwed)
-        ? p.amountOwed
-        : Number(p?.amountOwed || 0);
-    const rawShares = p?.shares ?? p?.share;
-    const shares =
-      typeof rawShares === 'number' && !isNaN(rawShares)
-        ? rawShares
-        : rawShares !== undefined && rawShares !== null && !isNaN(Number(rawShares))
-        ? Number(rawShares)
-        : undefined;
-    const percentage =
-      typeof p?.percentage === 'number' && !isNaN(p.percentage)
-        ? p.percentage
-        : p?.percentage !== undefined && p?.percentage !== null && !isNaN(Number(p.percentage))
-        ? Number(p.percentage)
-        : undefined;
+    const amountOwed = toFiniteNumber(p?.amountOwed);
+    const shares = toOptionalFiniteNumber(p?.shares ?? p?.share);
+    const percentage = toOptionalFiniteNumber(p?.percentage);
 
     return {
       userId: uid,
