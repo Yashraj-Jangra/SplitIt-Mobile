@@ -472,9 +472,14 @@ export const authService = {
           !nativeErr?.message?.includes('RNGoogleSignin could not be found') &&
           !nativeErr?.message?.includes('TurboModule')
         ) {
+          const msg = String(nativeErr?.message || '');
+          const isDeveloperConfigError =
+            String(nativeErr?.code || '') === '10' || msg.includes('DEVELOPER_ERROR');
           return {
             success: false,
-            error: `Native Google Sign-In failed (${nativeErr?.code || 'error'}): ${nativeErr?.message || 'Check SHA-1 fingerprint in Google Cloud Console'}`,
+            error: isDeveloperConfigError
+              ? 'Google Sign-In is unavailable on this app signature. Please continue with email sign-in.'
+              : 'Google Sign-In could not be completed. Please try again or sign in with email.',
           };
         }
       }

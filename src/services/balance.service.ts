@@ -179,6 +179,7 @@ export const balanceService = {
         const [expensesRes, settlementsRes, groupBalanceResults] = await Promise.all([
           fetch(`${API_BASE_URL}/api/expenses`, { headers }).catch(() => null),
           fetch(`${API_BASE_URL}/api/settlements`, { headers }).catch(() => null),
+          // Reuse _rawGroupBalancesCache freshly populated by getUserGroups({ forceRefresh }) above
           groupService.getGroupBalancesBatch(
             groups.map((g) => g.id),
             token,
@@ -356,11 +357,11 @@ export const balanceService = {
       // If P2P map has no live debts, check real group userNetBalance sums
       if (calculatedTotalOwed === 0 && calculatedTotalOwe === 0 && groups.length > 0) {
         calculatedTotalOwed = groups.reduce(
-          (acc, g) => acc + (g.userNetBalance > 0 ? g.userNetBalance : 0),
+          (acc, g) => acc + (g.userNetBalance > 0.01 ? g.userNetBalance : 0),
           0
         );
         calculatedTotalOwe = Math.abs(
-          groups.reduce((acc, g) => acc + (g.userNetBalance < 0 ? g.userNetBalance : 0), 0)
+          groups.reduce((acc, g) => acc + (g.userNetBalance < -0.01 ? g.userNetBalance : 0), 0)
         );
       }
 

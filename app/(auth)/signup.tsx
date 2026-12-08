@@ -105,6 +105,7 @@ export default function SignupScreen() {
   });
 
   const handleSignup = async () => {
+    if (loading || googleLoading) return;
     if (!name.trim() || !email.trim() || !password) {
       haptics.error();
       setError('Please fill in all required fields');
@@ -127,32 +128,37 @@ export default function SignupScreen() {
     setLoading(true);
     setError(null);
 
-    const res = await signUpWithEmail(name, email, password);
-    setLoading(false);
-
-    if (res.success) {
-      haptics.saveSuccess();
-      router.replace('/(tabs)');
-    } else {
-      haptics.error();
-      setError(res.error || 'Failed to create account. Please try again.');
+    try {
+      const res = await signUpWithEmail(name, email, password);
+      if (res.success) {
+        haptics.saveSuccess();
+        router.replace('/(tabs)');
+      } else {
+        haptics.error();
+        setError(res.error || 'Failed to create account. Please try again.');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleGoogleSignup = async () => {
+    if (loading || googleLoading) return;
     haptics.confirm();
     setGoogleLoading(true);
     setError(null);
 
-    const res = await signInWithGoogle();
-    setGoogleLoading(false);
-
-    if (res.success) {
-      haptics.saveSuccess();
-      router.replace('/(tabs)');
-    } else if (res.error && res.error !== 'Google sign-in was canceled') {
-      haptics.error();
-      setError(res.error);
+    try {
+      const res = await signInWithGoogle();
+      if (res.success) {
+        haptics.saveSuccess();
+        router.replace('/(tabs)');
+      } else if (res.error && res.error !== 'Google sign-in was canceled') {
+        haptics.error();
+        setError(res.error);
+      }
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -242,6 +248,8 @@ export default function SignupScreen() {
                     setName(t);
                     if (error) setError(null);
                   }}
+                  textContentType="name"
+                  autoComplete="name"
                   returnKeyType="next"
                   onSubmitEditing={() => emailInputRef.current?.focus()}
                   blurOnSubmit={false}
@@ -262,6 +270,8 @@ export default function SignupScreen() {
                     if (error) setError(null);
                   }}
                   keyboardType="email-address"
+                  textContentType="emailAddress"
+                  autoComplete="email"
                   autoCapitalize="none"
                   returnKeyType="next"
                   onSubmitEditing={() => passwordInputRef.current?.focus()}
@@ -283,6 +293,8 @@ export default function SignupScreen() {
                     if (error) setError(null);
                   }}
                   secureTextEntry={!showPassword}
+                  textContentType="newPassword"
+                  autoComplete="new-password"
                   returnKeyType="next"
                   onSubmitEditing={() => confirmPasswordInputRef.current?.focus()}
                   blurOnSubmit={false}
@@ -294,6 +306,8 @@ export default function SignupScreen() {
                   }}
                   style={styles.eyeButton}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? (
                     <EyeOff size={18} color={THEME.colors.textMuted} />
@@ -317,6 +331,8 @@ export default function SignupScreen() {
                     if (error) setError(null);
                   }}
                   secureTextEntry={!showPassword}
+                  textContentType="newPassword"
+                  autoComplete="new-password"
                   returnKeyType="go"
                   onSubmitEditing={handleSignup}
                 />
@@ -326,7 +342,7 @@ export default function SignupScreen() {
               <TouchableOpacity
                 style={[styles.submitButton, { backgroundColor: currentAccent.primary }]}
                 onPress={handleSignup}
-                disabled={loading}
+                disabled={loading || googleLoading}
                 activeOpacity={0.85}
               >
                 {loading ? (
@@ -352,7 +368,7 @@ export default function SignupScreen() {
               <TouchableOpacity
                 style={styles.googleButton}
                 onPress={handleGoogleSignup}
-                disabled={googleLoading}
+                disabled={loading || googleLoading}
                 activeOpacity={0.8}
               >
                 {googleLoading ? (

@@ -142,6 +142,8 @@ export default function ForgotPasswordScreen() {
                     if (error) setError(null);
                   }}
                   keyboardType="email-address"
+                  textContentType="emailAddress"
+                  autoComplete="email"
                   autoCapitalize="none"
                   autoCorrect={false}
                   returnKeyType="done"

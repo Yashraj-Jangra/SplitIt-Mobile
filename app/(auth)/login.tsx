@@ -101,6 +101,7 @@ export default function LoginScreen() {
   });
 
   const handleEmailLogin = async () => {
+    if (loading || googleLoading) return;
     if (!email.trim() || !password) {
       haptics.error();
       setError('Please enter your email and password');
@@ -111,32 +112,37 @@ export default function LoginScreen() {
     setLoading(true);
     setError(null);
 
-    const res = await signInWithEmail(email, password);
-    setLoading(false);
-
-    if (res.success) {
-      haptics.saveSuccess();
-      router.replace('/(tabs)');
-    } else {
-      haptics.error();
-      setError(res.error || 'Failed to sign in. Please verify your credentials.');
+    try {
+      const res = await signInWithEmail(email, password);
+      if (res.success) {
+        haptics.saveSuccess();
+        router.replace('/(tabs)');
+      } else {
+        haptics.error();
+        setError(res.error || 'Failed to sign in. Please verify your credentials.');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleGoogleLogin = async () => {
+    if (loading || googleLoading) return;
     haptics.confirm();
     setGoogleLoading(true);
     setError(null);
 
-    const res = await signInWithGoogle();
-    setGoogleLoading(false);
-
-    if (res.success) {
-      haptics.saveSuccess();
-      router.replace('/(tabs)');
-    } else if (res.error && res.error !== 'Google sign-in was canceled') {
-      haptics.error();
-      setError(res.error);
+    try {
+      const res = await signInWithGoogle();
+      if (res.success) {
+        haptics.saveSuccess();
+        router.replace('/(tabs)');
+      } else if (res.error && res.error !== 'Google sign-in was canceled') {
+        haptics.error();
+        setError(res.error);
+      }
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -227,6 +233,8 @@ export default function LoginScreen() {
                     if (error) setError(null);
                   }}
                   keyboardType="email-address"
+                  textContentType="emailAddress"
+                  autoComplete="email"
                   autoCapitalize="none"
                   autoCorrect={false}
                   returnKeyType="next"
@@ -249,6 +257,8 @@ export default function LoginScreen() {
                     if (error) setError(null);
                   }}
                   secureTextEntry={!showPassword}
+                  textContentType="password"
+                  autoComplete="password"
                   returnKeyType="go"
                   onSubmitEditing={handleEmailLogin}
                 />
@@ -259,6 +269,8 @@ export default function LoginScreen() {
                   }}
                   style={styles.eyeButton}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? (
                     <EyeOff size={18} color={THEME.colors.textMuted} />
@@ -286,7 +298,7 @@ export default function LoginScreen() {
               <TouchableOpacity
                 style={[styles.signInButton, { backgroundColor: currentAccent.primary }]}
                 onPress={handleEmailLogin}
-                disabled={loading}
+                disabled={loading || googleLoading}
                 activeOpacity={0.85}
               >
                 {loading ? (
@@ -312,7 +324,7 @@ export default function LoginScreen() {
               <TouchableOpacity
                 style={styles.googleButton}
                 onPress={handleGoogleLogin}
-                disabled={googleLoading}
+                disabled={loading || googleLoading}
                 activeOpacity={0.8}
               >
                 {googleLoading ? (
