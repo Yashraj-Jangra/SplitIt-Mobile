@@ -1,5 +1,11 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Version 1.3.6 (Build 12) Bump & Release PR (`dev` -> `main`)** 📌 🚀 ✅:
+  - Bumped synchronized manifests to `1.3.6` (Build `12`) across [`package.json`](file:///d:/Projects/SplitIt-Mobile/package.json), [`app.json`](file:///d:/Projects/SplitIt-Mobile/app.json), [`update.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/update.service.ts), [`support/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/new.tsx), [`.github/workflows/build-ios.yml`](file:///d:/Projects/SplitIt-Mobile/.github/workflows/build-ios.yml), and [`CHANGELOG.md`](file:///d:/Projects/SplitIt-Mobile/CHANGELOG.md).
+  - Refactored and kept relevant [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) improvements (`af315be`) while preserving pure state updaters, explicit `totalAmount <= 0` save validation, and `<TextInput>` focus tracking.
+  - **Planned Next**:
+    - Merge `1.3.6` (`dev -> main`) PR and run EAS/Android release binary build + physical-device verification, then update `RELEASE.md` with APK size and SHA256.
+
 - **Practical UX & Reliability Fixes Across App & Core (`dev`: `776aca9`..`c713086`)** 🐛 📱 ⚡ 🎨 ✅:
   - **Analytics, Settlements, Scanner & Expense Forms (`776aca9`, `db91dbc`, `61d617a`, `111a840`)**:
     - Fixed personal consumption spend share attribution, open comparison windows, and removed hardcoded fetch caps in analytics.

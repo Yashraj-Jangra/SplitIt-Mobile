@@ -42,7 +42,7 @@ export function getCurrentAppVersion(): string {
   return (
     Application.nativeApplicationVersion ||
     Constants.expoConfig?.version ||
-    '1.3.5'
+    '1.3.6'
   );
 }
 
@@ -52,7 +52,7 @@ export function getCurrentAppVersion(): string {
 export function getCurrentAppBuildNumber(): string {
   return (
     Application.nativeBuildVersion ||
-    String(Constants.expoConfig?.android?.versionCode ?? '11')
+    String(Constants.expoConfig?.android?.versionCode ?? '12')
   );
 }
 

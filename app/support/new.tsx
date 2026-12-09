@@ -122,7 +122,7 @@ export default function NewSupportTicketModal() {
     setErrorMsg('');
     haptics.confirm();
 
-    const appVersion = Constants.expoConfig?.version || '1.3.5';
+    const appVersion = Constants.expoConfig?.version || '1.3.6';
     const platformLabel = Platform.OS === 'ios' ? 'iOS' : 'Android';
     const fullMessage = attachDiagnostics
       ? `${message.trim()}\n\n─── System Diagnostics ───\n• Client: SplitIt Mobile v${appVersion}\n• Platform: ${platformLabel} (${Platform.Version})\n• Timestamp: ${new Date().toISOString()}`
@@ -312,7 +312,7 @@ export default function NewSupportTicketModal() {
             <View style={styles.diagContent}>
               <Text style={styles.diagTitle}>Attach System Diagnostics</Text>
               <Text style={styles.diagSub}>
-                Includes SplitIt v{Constants.expoConfig?.version || '1.3.5'}, {Platform.OS === 'ios' ? 'iOS' : 'Android'} version, and timestamp to help engineers trace bugs quickly.
+                Includes SplitIt v{Constants.expoConfig?.version || '1.3.6'}, {Platform.OS === 'ios' ? 'iOS' : 'Android'} version, and timestamp to help engineers trace bugs quickly.
               </Text>
             </View>
             <Switch
