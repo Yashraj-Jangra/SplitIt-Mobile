@@ -91,11 +91,14 @@ export default function NewSupportTicketModal() {
   const [attachDiagnostics, setAttachDiagnostics] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const isSubmittingRef = useRef(false);
 
   const selectedCategoryMeta =
     CATEGORIES.find((c) => c.key === category) || CATEGORIES[0];
 
   const handleSubmit = async () => {
+    if (isSubmittingRef.current || isSubmitting) return;
+
     if (!subject.trim()) {
       setErrorMsg('Please provide a short descriptive subject for your ticket.');
       haptics.warning();
@@ -114,29 +117,33 @@ export default function NewSupportTicketModal() {
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setErrorMsg('');
     haptics.confirm();
 
-    const appVersion = Constants.expoConfig?.version || '1.3.5';
+    const appVersion = Constants.expoConfig?.version || '1.3.6';
+    const platformLabel = Platform.OS === 'ios' ? 'iOS' : 'Android';
     const fullMessage = attachDiagnostics
-      ? `${message.trim()}\n\n─── System Diagnostics ───\n• Client: SplitIt Mobile v${appVersion}\n• Platform: ${
-          Platform.OS
-        } (${Platform.Version})\n• Timestamp: ${new Date().toISOString()}`
+      ? `${message.trim()}\n\n─── System Diagnostics ───\n• Client: SplitIt Mobile v${appVersion}\n• Platform: ${platformLabel} (${Platform.Version})\n• Timestamp: ${new Date().toISOString()}`
       : message.trim();
 
-    const result = await supportService.createTicket(subject.trim(), category, fullMessage);
+    try {
+      const result = await supportService.createTicket(subject.trim(), category, fullMessage);
 
-    setIsSubmitting(false);
-    if (result.success && result.ticketId) {
-      haptics.settleSuccess();
-      router.replace({
-        pathname: '/support/[id]',
-        params: { id: result.ticketId },
-      });
-    } else {
-      setErrorMsg(result.error || 'Failed to submit ticket. Please check your network connection.');
-      haptics.error();
+      if (result.success && result.ticketId) {
+        haptics.settleSuccess();
+        router.replace({
+          pathname: '/support/[id]',
+          params: { id: result.ticketId },
+        });
+      } else {
+        setErrorMsg(result.error || 'Failed to submit ticket. Please check your network connection.');
+        haptics.error();
+      }
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -305,7 +312,7 @@ export default function NewSupportTicketModal() {
             <View style={styles.diagContent}>
               <Text style={styles.diagTitle}>Attach System Diagnostics</Text>
               <Text style={styles.diagSub}>
-                Includes SplitIt v{Constants.expoConfig?.version || '1.1.0'}, {Platform.OS} version, and network status to help engineers trace bugs quickly.
+                Includes SplitIt v{Constants.expoConfig?.version || '1.3.6'}, {Platform.OS === 'ios' ? 'iOS' : 'Android'} version, and timestamp to help engineers trace bugs quickly.
               </Text>
             </View>
             <Switch

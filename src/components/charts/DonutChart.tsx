@@ -1,6 +1,8 @@
-import React, { useCallback, useMemo } from 'react';
-import { View, StyleSheet, GestureResponderEvent } from 'react-native';
+import React, { useCallback, useEffect, useMemo } from 'react';
+import { View, StyleSheet } from 'react-native';
 import Svg, { G, Circle, Text as SvgText } from 'react-native-svg';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 import { THEME } from '../../constants/theme';
 import { haptics } from '../../services/haptics.service';
 
@@ -43,15 +45,25 @@ export const DonutChart: React.FC<DonutChartProps> = React.memo(({
     [validSlices]
   );
 
+  // Reset stale slice selection when slice dataset changes
+  useEffect(() => {
+    if (selectedSliceId && !validSlices.some((s) => s.id === selectedSliceId)) {
+      onSelectSlice?.(null);
+    }
+  }, [validSlices, selectedSliceId, onSelectSlice]);
+
   // Calculate angles & dash arrays unconditionally before early returns (Rules of Hooks)
   const renderedSlices = useMemo(() => {
     if (totalValue <= 0 || validSlices.length === 0) return [];
     let accumulatedPercent = 0;
+    const isSingle = validSlices.length === 1;
     return validSlices.map((slice) => {
       const fraction = slice.value / totalValue;
       const startFraction = accumulatedPercent;
       const endFraction = accumulatedPercent + fraction;
-      const strokeDash = fraction * circumference;
+      const rawDash = fraction * circumference;
+      const gap = !isSingle && rawDash > 3 ? 1.5 : 0;
+      const strokeDash = isSingle || fraction >= 0.9999 ? circumference : Math.max(1, rawDash - gap);
       const strokeOffset = -accumulatedPercent * circumference;
       accumulatedPercent += fraction;
 
@@ -62,22 +74,22 @@ export const DonutChart: React.FC<DonutChartProps> = React.memo(({
         endFraction,
         strokeDash,
         strokeOffset,
+        isSingle: isSingle || fraction >= 0.9999,
         isSelected: selectedSliceId === slice.id,
       };
     });
   }, [validSlices, totalValue, circumference, selectedSliceId]);
 
-  const handleTouch = useCallback(
-    (e: GestureResponderEvent, isGrant = false) => {
+  const handleTouchCoords = useCallback(
+    (locationX: number, locationY: number, isTap = false) => {
       if (renderedSlices.length === 0) return;
-      const { locationX, locationY } = e.nativeEvent;
       const dx = locationX - center;
       const dy = locationY - center;
       const distance = Math.sqrt(dx * dx + dy * dy);
 
       // Dead center tap toggles/deselects
       if (distance < radius - strokeWidth) {
-        if (isGrant && selectedSliceId) {
+        if (isTap && selectedSliceId) {
           haptics.chartScrub();
           onSelectSlice?.(null);
         }
@@ -91,20 +103,55 @@ export const DonutChart: React.FC<DonutChartProps> = React.memo(({
       }
       const fraction = angle / (2 * Math.PI);
 
-      const targetSlice = renderedSlices.find(
-        (s) => fraction >= s.startFraction && fraction < s.endFraction
-      );
+      const targetSlice =
+        renderedSlices.find((s) => fraction >= s.startFraction && fraction < s.endFraction) ||
+        renderedSlices[renderedSlices.length - 1];
 
       if (targetSlice && targetSlice.id !== selectedSliceId) {
         haptics.chartScrub();
         onSelectSlice?.(targetSlice);
-      } else if (isGrant && targetSlice && targetSlice.id === selectedSliceId) {
+      } else if (isTap && targetSlice && targetSlice.id === selectedSliceId) {
         haptics.chartScrub();
         onSelectSlice?.(null);
       }
     },
     [renderedSlices, center, radius, strokeWidth, selectedSliceId, onSelectSlice]
   );
+
+  const notifyScrubbing = useCallback(
+    (active: boolean) => {
+      onScrubbingChange?.(active);
+    },
+    [onScrubbingChange]
+  );
+
+  const chartGesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .minDistance(4)
+      .onBegin(() => {
+        'worklet';
+        runOnJS(notifyScrubbing)(true);
+      })
+      .onStart((e) => {
+        'worklet';
+        runOnJS(handleTouchCoords)(e.x, e.y, false);
+      })
+      .onUpdate((e) => {
+        'worklet';
+        runOnJS(handleTouchCoords)(e.x, e.y, false);
+      })
+      .onFinalize(() => {
+        'worklet';
+        runOnJS(notifyScrubbing)(false);
+      });
+
+    const tap = Gesture.Tap().onEnd((e) => {
+      'worklet';
+      runOnJS(handleTouchCoords)(e.x, e.y, true);
+    });
+
+    return Gesture.Race(pan, tap);
+  }, [handleTouchCoords, notifyScrubbing]);
 
   const containerStyle = useMemo(
     () => [styles.container, { width: size, height: size }],
@@ -141,53 +188,38 @@ export const DonutChart: React.FC<DonutChartProps> = React.memo(({
   }
 
   return (
-    <View
-      style={containerStyle}
-      onStartShouldSetResponder={() => true}
-      onMoveShouldSetResponder={() => true}
-      onStartShouldSetResponderCapture={() => true}
-      onMoveShouldSetResponderCapture={() => true}
-      onResponderGrant={(e) => {
-        onScrubbingChange?.(true);
-        handleTouch(e, true);
-      }}
-      onResponderMove={(e) => handleTouch(e, false)}
-      onResponderRelease={() => {
-        onScrubbingChange?.(false);
-      }}
-      onResponderTerminate={() => {
-        onScrubbingChange?.(false);
-      }}
-      onResponderTerminationRequest={() => false}
-    >
-      <Svg width={size} height={size} pointerEvents="none">
-        {/* Background track circle */}
-        <Circle
-          cx={center}
-          cy={center}
-          r={radius}
-          stroke={THEME.colors.hairline}
-          strokeWidth={strokeWidth}
-          fill="none"
-        />
+    <GestureDetector gesture={chartGesture}>
+      <View style={containerStyle}>
+        <Svg width={size} height={size} pointerEvents="none">
+          {/* Background track circle */}
+          <Circle
+            cx={center}
+            cy={center}
+            r={radius}
+            stroke={THEME.colors.hairline}
+            strokeWidth={strokeWidth}
+            fill="none"
+          />
 
-        {/* Rotated group so arcs begin at 12 o'clock */}
-        <G rotation="-90" origin={`${center}, ${center}`}>
-          {renderedSlices.map((slice) => (
-            <Circle
-              key={slice.id}
-              cx={center}
-              cy={center}
-              r={radius}
-              stroke={slice.color}
-              strokeWidth={slice.isSelected ? strokeWidth + 3 : strokeWidth}
-              strokeDasharray={`${slice.strokeDash} ${circumference}`}
-              strokeDashoffset={slice.strokeOffset}
-              strokeLinecap="butt"
-              fill="none"
-            />
-          ))}
-        </G>
+          {/* Rotated group so arcs begin at 12 o'clock */}
+          <G rotation="-90" origin={`${center}, ${center}`}>
+            {renderedSlices.map((slice) => (
+              <Circle
+                key={slice.id}
+                cx={center}
+                cy={center}
+                r={radius}
+                stroke={slice.color}
+                strokeWidth={slice.isSelected ? strokeWidth + 3 : strokeWidth}
+                strokeDasharray={
+                  slice.isSingle ? `${circumference} 0` : `${slice.strokeDash} ${circumference}`
+                }
+                strokeDashoffset={slice.strokeOffset}
+                strokeLinecap="butt"
+                fill="none"
+              />
+            ))}
+          </G>
 
         {/* Center Labels */}
         {centerValue && (
@@ -219,7 +251,8 @@ export const DonutChart: React.FC<DonutChartProps> = React.memo(({
           </SvgText>
         )}
       </Svg>
-    </View>
+      </View>
+    </GestureDetector>
   );
 });
 

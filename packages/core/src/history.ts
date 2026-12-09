@@ -97,7 +97,8 @@ export function diffSplitParticipants(
   for (const item of oldList) {
     const uid = item.userId;
     if (!uid) continue;
-    const amount = Number(item.amount || 0);
+    const rawAmount = Number(item.amount);
+    const amount = Number.isFinite(rawAmount) ? rawAmount : 0;
     const existing = oldMap.get(uid);
     oldMap.set(uid, {
       name: item.name || existing?.name,
@@ -109,7 +110,8 @@ export function diffSplitParticipants(
   for (const item of newList) {
     const uid = item.userId;
     if (!uid) continue;
-    const amount = Number(item.amount || 0);
+    const rawAmount = Number(item.amount);
+    const amount = Number.isFinite(rawAmount) ? rawAmount : 0;
     const existing = newMap.get(uid);
     newMap.set(uid, {
       name: item.name || existing?.name,
@@ -125,29 +127,31 @@ export function diffSplitParticipants(
 
     const oldVal = oldEntry ? Number(oldEntry.amount) : 0;
     const newVal = newEntry ? Number(newEntry.amount) : 0;
+    const oldCents = Math.round(oldVal * 100);
+    const newCents = Math.round(newVal * 100);
 
     const rawName = oldEntry?.name || newEntry?.name || getName(uid) || 'Member';
     const name = rawName === 'undefined' ? (getName(uid) || 'Member') : rawName;
 
     // Added participant
-    if (!oldEntry || (oldVal === 0 && newVal > 0)) {
-      if (newVal > 0) {
-        diffs.push(`added ${name} to split (owes ${currencySymbol}${newVal.toFixed(2)})`);
+    if (!oldEntry || (oldCents === 0 && newCents > 0)) {
+      if (newCents > 0) {
+        diffs.push(`added ${name} to split (owes ${currencySymbol}${(newCents / 100).toFixed(2)})`);
       }
       continue;
     }
 
     // Removed participant
-    if (!newEntry || (oldVal > 0 && newVal === 0)) {
-      if (oldVal > 0) {
-        diffs.push(`removed ${name} from split (was owing ${currencySymbol}${oldVal.toFixed(2)})`);
+    if (!newEntry || (oldCents > 0 && newCents === 0)) {
+      if (oldCents > 0) {
+        diffs.push(`removed ${name} from split (was owing ${currencySymbol}${(oldCents / 100).toFixed(2)})`);
       }
       continue;
     }
 
     // Changed participant amount (only if actually changed by >= 1 cent/paisa)
-    if (Math.round(oldVal * 100) !== Math.round(newVal * 100)) {
-      diffs.push(`changed ${name}'s share from ${currencySymbol}${oldVal.toFixed(2)} to ${currencySymbol}${newVal.toFixed(2)}`);
+    if (oldCents !== newCents) {
+      diffs.push(`changed ${name}'s share from ${currencySymbol}${(oldCents / 100).toFixed(2)} to ${currencySymbol}${(newCents / 100).toFixed(2)}`);
     }
   }
 
@@ -172,7 +176,8 @@ export function diffPayers(
   for (const item of oldList) {
     const uid = item.userId;
     if (!uid) continue;
-    const amount = Number(item.amount || 0);
+    const rawAmount = Number(item.amount);
+    const amount = Number.isFinite(rawAmount) ? rawAmount : 0;
     const existing = oldMap.get(uid);
     oldMap.set(uid, {
       name: item.name || existing?.name,
@@ -184,7 +189,8 @@ export function diffPayers(
   for (const item of newList) {
     const uid = item.userId;
     if (!uid) continue;
-    const amount = Number(item.amount || 0);
+    const rawAmount = Number(item.amount);
+    const amount = Number.isFinite(rawAmount) ? rawAmount : 0;
     const existing = newMap.get(uid);
     newMap.set(uid, {
       name: item.name || existing?.name,
@@ -200,29 +206,31 @@ export function diffPayers(
 
     const oldVal = oldEntry ? Number(oldEntry.amount) : 0;
     const newVal = newEntry ? Number(newEntry.amount) : 0;
+    const oldCents = Math.round(oldVal * 100);
+    const newCents = Math.round(newVal * 100);
 
     const rawName = oldEntry?.name || newEntry?.name || getName(uid) || 'Member';
     const name = rawName === 'undefined' ? (getName(uid) || 'Member') : rawName;
 
     // Added payer
-    if (!oldEntry || (oldVal === 0 && newVal > 0)) {
-      if (newVal > 0) {
-        diffs.push(`added ${name} who paid ${currencySymbol}${newVal.toFixed(2)}`);
+    if (!oldEntry || (oldCents === 0 && newCents > 0)) {
+      if (newCents > 0) {
+        diffs.push(`added ${name} who paid ${currencySymbol}${(newCents / 100).toFixed(2)}`);
       }
       continue;
     }
 
     // Removed payer
-    if (!newEntry || (oldVal > 0 && newVal === 0)) {
-      if (oldVal > 0) {
-        diffs.push(`removed ${name} (who paid ${currencySymbol}${oldVal.toFixed(2)})`);
+    if (!newEntry || (oldCents > 0 && newCents === 0)) {
+      if (oldCents > 0) {
+        diffs.push(`removed ${name} (who paid ${currencySymbol}${(oldCents / 100).toFixed(2)})`);
       }
       continue;
     }
 
     // Changed payer amount (only if actually changed by >= 1 cent/paisa)
-    if (Math.round(oldVal * 100) !== Math.round(newVal * 100)) {
-      diffs.push(`changed ${name}'s payment from ${currencySymbol}${oldVal.toFixed(2)} to ${currencySymbol}${newVal.toFixed(2)}`);
+    if (oldCents !== newCents) {
+      diffs.push(`changed ${name}'s payment from ${currencySymbol}${(oldCents / 100).toFixed(2)} to ${currencySymbol}${(newCents / 100).toFixed(2)}`);
     }
   }
 

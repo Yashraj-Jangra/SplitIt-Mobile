@@ -1,12 +1,12 @@
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TextInput,
+  type TextInputInstance,
   TouchableOpacity,
-  Platform,
   ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -31,6 +31,7 @@ export default function ResetPasswordScreen() {
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(params.error === 'INVALID_TOKEN' ? 'Your recovery link is invalid or expired.' : null);
+  const confirmInputRef = useRef<TextInputInstance>(null);
 
   const handleSubmit = async () => {
     if (!token) {
@@ -39,9 +40,9 @@ export default function ResetPasswordScreen() {
       return;
     }
 
-    if (newPassword.length < 6) {
+    if (newPassword.length < 8) {
       haptics.error();
-      setError('Password must be at least 6 characters.');
+      setError('Password must be at least 8 characters long.');
       return;
     }
 
@@ -164,7 +165,7 @@ export default function ResetPasswordScreen() {
                 <Lock size={18} color={THEME.colors.textMuted} style={styles.inputIcon} />
                 <TextInput
                   style={styles.input}
-                  placeholder="At least 6 characters"
+                  placeholder="At least 8 characters"
                   placeholderTextColor={THEME.colors.textMuted}
                   value={newPassword}
                   onChangeText={(t) => {
@@ -172,7 +173,11 @@ export default function ResetPasswordScreen() {
                     if (error) setError(null);
                   }}
                   secureTextEntry={!showPassword}
+                  textContentType="newPassword"
+                  autoComplete="new-password"
                   returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => confirmInputRef.current?.focus()}
                   editable={!loading}
                 />
                 <TouchableOpacity
@@ -181,6 +186,8 @@ export default function ResetPasswordScreen() {
                     setShowPassword(!showPassword);
                   }}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide new password' : 'Show new password'}
                 >
                   {showPassword ? (
                     <EyeOff size={18} color={THEME.colors.textMuted} />
@@ -194,6 +201,7 @@ export default function ResetPasswordScreen() {
               <View style={styles.inputContainer}>
                 <Lock size={18} color={THEME.colors.textMuted} style={styles.inputIcon} />
                 <TextInput
+                  ref={confirmInputRef}
                   style={styles.input}
                   placeholder="Repeat your new password"
                   placeholderTextColor={THEME.colors.textMuted}
@@ -203,6 +211,8 @@ export default function ResetPasswordScreen() {
                     if (error) setError(null);
                   }}
                   secureTextEntry={!showConfirmPassword}
+                  textContentType="newPassword"
+                  autoComplete="new-password"
                   returnKeyType="done"
                   onSubmitEditing={handleSubmit}
                   editable={!loading}
@@ -213,6 +223,8 @@ export default function ResetPasswordScreen() {
                     setShowConfirmPassword(!showConfirmPassword);
                   }}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={showConfirmPassword ? 'Hide confirmed password' : 'Show confirmed password'}
                 >
                   {showConfirmPassword ? (
                     <EyeOff size={18} color={THEME.colors.textMuted} />

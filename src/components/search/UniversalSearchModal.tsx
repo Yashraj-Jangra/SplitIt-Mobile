@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   type TextInputInstance,
   TouchableOpacity,
   ScrollView,
+  FlatList,
   Image,
   Platform,
 } from 'react-native';
@@ -17,9 +18,12 @@ import { THEME } from '../../constants/theme';
 import { groupService, GroupListItem } from '../../services/group.service';
 import { expenseService, UserTransactionItem } from '../../services/expense.service';
 import { settlementService, GroupSettlementItem } from '../../services/settlement.service';
-import { useCurrency } from '../../contexts/currency.context';
+import { useCurrency, formatCurrencyAmount } from '../../contexts/currency.context';
+import { useAuth } from '../../contexts/auth.context';
 import { useAppTheme } from '../../contexts/theme.context';
 import { haptics } from '../../services/haptics.service';
+import { QuantumSpinner } from '../brand/QuantumLogo';
+import { getCurrencySymbol } from '../expenses/ExpenseImpactCol';
 import {
   Search,
   X,
@@ -51,6 +55,7 @@ interface SearchResultItem {
   title: string;
   subtitle: string;
   amount?: number;
+  currency?: string;
   date?: string;
   groupId?: string;
   groupName?: string;
@@ -66,6 +71,12 @@ interface SearchResultItem {
   mutualGroups?: string[];
 }
 
+type SearchDisplayRow =
+  | { kind: 'header'; key: string; title: string; count: number }
+  | { kind: 'item'; key: string; item: SearchResultItem };
+
+const SEARCH_DEBOUNCE_MS = 120;
+
 export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
   visible,
   onClose,
@@ -73,41 +84,70 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { formatCurrency } = useCurrency();
+  const { user } = useAuth();
+  const currentUserId = user?.id || '';
   const { currentAccent } = useAppTheme();
   const inputRef = useRef<TextInputInstance>(null);
 
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<SearchCategory>('all');
+  const [isLoadingData, setIsLoadingData] = useState(false);
 
   const [groups, setGroups] = useState<GroupListItem[]>([]);
   const [expenses, setExpenses] = useState<UserTransactionItem[]>([]);
   const [settlements, setSettlements] = useState<GroupSettlementItem[]>([]);
 
   useEffect(() => {
+    if (!query.trim()) {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
     let focusTimer: ReturnType<typeof setTimeout> | null = null;
+    let active = true;
     if (visible) {
       const inMemGroups = groupService.getInMemoryGroups();
       setGroups(inMemGroups);
-      if (inMemGroups.length === 0) {
-        groupService.getUserGroups({ skipBalances: true }).then(setGroups).catch(() => {});
-      }
       const inMemExp = expenseService.getInMemoryUserExpenses();
       setExpenses(inMemExp);
-      if (inMemExp.length === 0) {
-        expenseService.getUserExpenses(50).then(setExpenses).catch(() => {});
-      }
-      settlementService.getUserSettlements().then(setSettlements).catch(() => {});
+
+      const needsFetch = inMemGroups.length === 0 || inMemExp.length === 0;
+      if (needsFetch) setIsLoadingData(true);
+
+      Promise.all([
+        groupService.getUserGroups({ skipBalances: true }).then((g) => {
+          if (active) setGroups(g);
+        }).catch(() => {}),
+        expenseService.getUserExpenses(Infinity).then((e) => {
+          if (active) setExpenses(e);
+        }).catch(() => {}),
+        settlementService.getUserSettlements().then((s) => {
+          if (active) setSettlements(s);
+        }).catch(() => {}),
+      ]).finally(() => {
+        if (active) setIsLoadingData(false);
+      });
+
       focusTimer = setTimeout(() => inputRef.current?.focus(), 150);
     } else {
       setQuery('');
+      setDebouncedQuery('');
       setSelectedCategory('all');
     }
     return () => {
+      active = false;
       if (focusTimer) clearTimeout(focusTimer);
     };
   }, [visible]);
 
-  // Aggregate mutual friends from groups (preserving mutual circle ID for navigation)
+  // Aggregate mutual friends from groups (excluding current user, preserving mutual circle ID)
   const friends = useMemo(() => {
     const friendMap = new Map<
       string,
@@ -115,10 +155,13 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
     >();
     groups.forEach((g) => {
       (g.members || []).forEach((m) => {
+        if (currentUserId && m.id === currentUserId) return;
+        const cleanName = (m.name || '').trim();
+        if (!cleanName || cleanName.toLowerCase() === 'you') return;
         if (!friendMap.has(m.id)) {
           friendMap.set(m.id, {
             id: m.id,
-            name: m.name,
+            name: cleanName,
             avatarUrl: m.avatarUrl,
             groups: [g.name],
             primaryGroupId: g.id,
@@ -135,11 +178,52 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
       });
     });
     return Array.from(friendMap.values());
-  }, [groups]);
+  }, [groups, currentUserId]);
+
+  const matchesGroup = useCallback((g: GroupListItem, q: string): boolean => {
+    if (g.name.toLowerCase().includes(q)) return true;
+    if (g.description && g.description.toLowerCase().includes(q)) return true;
+    if (q === 'settled' && Math.abs(g.userNetBalance || 0) < 0.01) return true;
+    return false;
+  }, []);
+
+  const matchesExpense = useCallback((e: UserTransactionItem, q: string): boolean => {
+    if (e.title.toLowerCase().includes(q)) return true;
+    if (e.category.toLowerCase().includes(q)) return true;
+    if (e.groupName.toLowerCase().includes(q)) return true;
+    if (e.paidByName && e.paidByName.toLowerCase().includes(q)) return true;
+    if ('notes' in e && typeof e.notes === 'string' && e.notes.toLowerCase().includes(q)) return true;
+    if (String(e.amount).includes(q)) return true;
+    if (q === 'settled' && e.yourImpact === 'none') return true;
+    return false;
+  }, []);
+
+  const matchesSettlement = useCallback((s: GroupSettlementItem, q: string): boolean => {
+    if (s.payerName.toLowerCase().includes(q)) return true;
+    if (s.payeeName.toLowerCase().includes(q)) return true;
+    if (s.notes && s.notes.toLowerCase().includes(q)) return true;
+    if (s.method && s.method.toLowerCase().includes(q)) return true;
+    if (String(s.amount).includes(q)) return true;
+    if (
+      q.length >= 3 &&
+      ('settled'.startsWith(q) || 'settlements'.startsWith(q) || 'payments'.startsWith(q))
+    ) {
+      return true;
+    }
+    return false;
+  }, []);
+
+  const matchesFriend = useCallback(
+    (f: { name: string; groups: string[] }, q: string): boolean => {
+      if (f.name.toLowerCase().includes(q)) return true;
+      return f.groups.some((gn) => gn.toLowerCase().includes(q));
+    },
+    []
+  );
 
   // Search Results Filtering
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     if (!q) return [];
 
     const items: SearchResultItem[] = [];
@@ -147,10 +231,7 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
     // 1. Groups / Circles
     if (selectedCategory === 'all' || selectedCategory === 'groups') {
       groups.forEach((g) => {
-        if (
-          g.name.toLowerCase().includes(q) ||
-          (g.description && g.description.toLowerCase().includes(q))
-        ) {
+        if (matchesGroup(g, q)) {
           items.push({
             id: g.id,
             type: 'group',
@@ -167,18 +248,14 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
     // 2. Expenses
     if (selectedCategory === 'all' || selectedCategory === 'expenses') {
       expenses.forEach((e) => {
-        if (
-          e.title.toLowerCase().includes(q) ||
-          e.category.toLowerCase().includes(q) ||
-          e.groupName.toLowerCase().includes(q) ||
-          (e.paidByName && e.paidByName.toLowerCase().includes(q))
-        ) {
+        if (matchesExpense(e, q)) {
           items.push({
             id: e.id,
             type: 'expense',
             title: e.title,
             subtitle: `${e.groupName} · ${e.category}`,
             amount: e.amount,
+            currency: 'currency' in e && typeof e.currency === 'string' ? e.currency : undefined,
             date: e.date,
             groupId: e.groupId,
             groupName: e.groupName,
@@ -194,17 +271,14 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
     // 3. Settlements
     if (selectedCategory === 'all' || selectedCategory === 'settlements') {
       settlements.forEach((s) => {
-        if (
-          s.payerName.toLowerCase().includes(q) ||
-          s.payeeName.toLowerCase().includes(q) ||
-          (s.notes && s.notes.toLowerCase().includes(q))
-        ) {
+        if (matchesSettlement(s, q)) {
           items.push({
             id: s.id,
             type: 'settlement',
             title: `${s.payerName} → ${s.payeeName}`,
             subtitle: s.notes || 'Settlement payment',
             amount: s.amount,
+            currency: s.currency,
             date: s.date,
             groupId: s.groupId,
             payerName: s.payerName,
@@ -217,7 +291,7 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
     // 4. Friends
     if (selectedCategory === 'all' || selectedCategory === 'friends') {
       friends.forEach((f) => {
-        if (f.name.toLowerCase().includes(q)) {
+        if (matchesFriend(f, q)) {
           items.push({
             id: f.id,
             type: 'friend',
@@ -232,11 +306,22 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
     }
 
     return items;
-  }, [query, selectedCategory, groups, expenses, settlements, friends]);
+  }, [
+    debouncedQuery,
+    selectedCategory,
+    groups,
+    expenses,
+    settlements,
+    friends,
+    matchesGroup,
+    matchesExpense,
+    matchesSettlement,
+    matchesFriend,
+  ]);
 
   // Counts per Category for Filter Strip Badges
   const counts = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     if (!q) {
       return {
         all: 0,
@@ -246,23 +331,10 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
         friends: friends.length,
       };
     }
-    const gCount = groups.filter(
-      (g) => g.name.toLowerCase().includes(q) || (g.description && g.description.toLowerCase().includes(q))
-    ).length;
-    const eCount = expenses.filter(
-      (e) =>
-        e.title.toLowerCase().includes(q) ||
-        e.category.toLowerCase().includes(q) ||
-        e.groupName.toLowerCase().includes(q) ||
-        (e.paidByName && e.paidByName.toLowerCase().includes(q))
-    ).length;
-    const sCount = settlements.filter(
-      (s) =>
-        s.payerName.toLowerCase().includes(q) ||
-        s.payeeName.toLowerCase().includes(q) ||
-        (s.notes && s.notes.toLowerCase().includes(q))
-    ).length;
-    const fCount = friends.filter((f) => f.name.toLowerCase().includes(q)).length;
+    const gCount = groups.filter((g) => matchesGroup(g, q)).length;
+    const eCount = expenses.filter((e) => matchesExpense(e, q)).length;
+    const sCount = settlements.filter((s) => matchesSettlement(s, q)).length;
+    const fCount = friends.filter((f) => matchesFriend(f, q)).length;
 
     return {
       all: gCount + eCount + sCount + fCount,
@@ -271,7 +343,17 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
       settlements: sCount,
       friends: fCount,
     };
-  }, [query, groups, expenses, settlements, friends]);
+  }, [
+    debouncedQuery,
+    groups,
+    expenses,
+    settlements,
+    friends,
+    matchesGroup,
+    matchesExpense,
+    matchesSettlement,
+    matchesFriend,
+  ]);
 
   const handleSelectItem = (item: SearchResultItem) => {
     haptics.tap();
@@ -317,6 +399,52 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
       friends: results.filter((i) => i.type === 'friend'),
     };
   }, [results]);
+
+  // FlatList-ready rows for virtualization across large histories
+  const displayRows = useMemo<SearchDisplayRow[]>(() => {
+    if (selectedCategory !== 'all') {
+      return results.map((item) => ({
+        kind: 'item' as const,
+        key: `${item.type}_${item.id}`,
+        item,
+      }));
+    }
+    const rows: SearchDisplayRow[] = [];
+    const sections: Array<{ title: string; list: SearchResultItem[] }> = [
+      { title: 'CIRCLES', list: groupedResults.groups },
+      { title: 'EXPENSES', list: groupedResults.expenses },
+      { title: 'SETTLEMENTS', list: groupedResults.settlements },
+      { title: 'PEOPLE', list: groupedResults.friends },
+    ];
+    sections.forEach((sec) => {
+      if (sec.list.length > 0) {
+        rows.push({
+          kind: 'header',
+          key: `hdr_${sec.title}`,
+          title: sec.title,
+          count: sec.list.length,
+        });
+        sec.list.forEach((item) => {
+          rows.push({
+            kind: 'item',
+            key: `${item.type}_${item.id}`,
+            item,
+          });
+        });
+      }
+    });
+    return rows;
+  }, [selectedCategory, results, groupedResults]);
+
+  const formatItemCurrency = useCallback(
+    (val: number, currency?: string) => {
+      if (currency && currency !== 'INR') {
+        return formatCurrencyAmount(val, getCurrencySymbol(currency), undefined, currency);
+      }
+      return formatCurrency(val);
+    },
+    [formatCurrency]
+  );
 
   const SUGGESTED_TAGS = ['Dinner', 'Groceries', 'Trip', 'Rent', 'Coffee', 'Settled'];
 
@@ -457,19 +585,24 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
           </ScrollView>
         </View>
 
-        {/* Results Stream — Full-Width Open Editorial Layout */}
-        <ScrollView
-          style={styles.scrollArea}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: insets.bottom + 32 },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          showsVerticalScrollIndicator={false}
-        >
-          {query.trim().length === 0 ? (
-            /* Empty / Exploration State */
+        {/* Results Stream — Full-Width Open Editorial Virtualized Layout */}
+        {isLoadingData && groups.length === 0 && expenses.length === 0 ? (
+          <View style={styles.loadingContainer}>
+            <QuantumSpinner size={28} color={currentAccent.primary} />
+            <Text style={styles.loadingText}>Indexing your records...</Text>
+          </View>
+        ) : debouncedQuery.trim().length === 0 ? (
+          <ScrollView
+            style={styles.scrollArea}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingBottom: insets.bottom + 32 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Empty / Exploration State */}
             <View style={styles.explorationContainer}>
               {/* Quick Jump: Top Circles */}
               {groups.length > 0 && (
@@ -538,6 +671,7 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
                       onPress={() => {
                         haptics.tap();
                         setQuery(tag);
+                        setDebouncedQuery(tag);
                       }}
                       activeOpacity={0.7}
                     >
@@ -548,155 +682,95 @@ export const UniversalSearchModal: React.FC<UniversalSearchModalProps> = ({
                 </View>
               </View>
             </View>
-          ) : results.length === 0 ? (
-            /* No Results Found State */
-            <View style={styles.emptyWrap}>
-              <View style={styles.emptyIconCircle}>
-                <Search size={32} color={THEME.colors.textMuted} />
-              </View>
-              <Text style={styles.emptyTitle}>No matches found</Text>
-              <Text style={styles.emptySubtitle}>
-                No results for &ldquo;{query}&rdquo;. Try another name, category, or keyword.
+          </ScrollView>
+        ) : displayRows.length === 0 ? (
+          <View style={styles.emptyWrap}>
+            <View style={styles.emptyIconCircle}>
+              <Search size={32} color={THEME.colors.textMuted} />
+            </View>
+            <Text style={styles.emptyTitle}>No matches found</Text>
+            <Text style={styles.emptySubtitle}>
+              No results for &ldquo;{debouncedQuery.trim()}&rdquo;. Try another name, category, or keyword.
+            </Text>
+            <TouchableOpacity
+              style={[styles.clearSearchBtn, { borderColor: `${currentAccent.primary}50` }]}
+              onPress={() => {
+                haptics.tap();
+                setQuery('');
+                setDebouncedQuery('');
+              }}
+            >
+              <Text style={[styles.clearSearchBtnText, { color: currentAccent.primary }]}>
+                Clear Search
               </Text>
-              <TouchableOpacity
-                style={[styles.clearSearchBtn, { borderColor: `${currentAccent.primary}50` }]}
-                onPress={() => {
-                  haptics.tap();
-                  setQuery('');
-                }}
-              >
-                <Text style={[styles.clearSearchBtnText, { color: currentAccent.primary }]}>
-                  Clear Search
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : selectedCategory === 'all' ? (
-            /* Grouped Sections by Type */
-            <View style={styles.groupedList}>
-              {/* 1. Circles Group */}
-              {groupedResults.groups.length > 0 && (
-                <View style={styles.resultGroupSection}>
-                  <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.sectionHeaderTitle}>CIRCLES</Text>
-                    <Text style={styles.sectionHeaderCount}>{groupedResults.groups.length}</Text>
-                  </View>
-                  {groupedResults.groups.map((item) => (
-                    <CircleResultRow
-                      key={`g_${item.id}`}
-                      item={item}
-                      formatCurrency={formatCurrency}
-                      currentAccent={currentAccent}
-                      onPress={() => handleSelectItem(item)}
-                    />
-                  ))}
-                </View>
-              )}
-
-              {/* 2. Expenses Group */}
-              {groupedResults.expenses.length > 0 && (
-                <View style={styles.resultGroupSection}>
-                  <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.sectionHeaderTitle}>EXPENSES</Text>
-                    <Text style={styles.sectionHeaderCount}>{groupedResults.expenses.length}</Text>
-                  </View>
-                  {groupedResults.expenses.map((item) => (
-                    <ExpenseResultRow
-                      key={`e_${item.id}`}
-                      item={item}
-                      formatCurrency={formatCurrency}
-                      currentAccent={currentAccent}
-                      onPress={() => handleSelectItem(item)}
-                    />
-                  ))}
-                </View>
-              )}
-
-              {/* 3. Settlements Group */}
-              {groupedResults.settlements.length > 0 && (
-                <View style={styles.resultGroupSection}>
-                  <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.sectionHeaderTitle}>SETTLEMENTS</Text>
-                    <Text style={styles.sectionHeaderCount}>{groupedResults.settlements.length}</Text>
-                  </View>
-                  {groupedResults.settlements.map((item) => (
-                    <SettlementResultRow
-                      key={`s_${item.id}`}
-                      item={item}
-                      formatCurrency={formatCurrency}
-                      currentAccent={currentAccent}
-                      onPress={() => handleSelectItem(item)}
-                    />
-                  ))}
-                </View>
-              )}
-
-              {/* 4. Friends Group */}
-              {groupedResults.friends.length > 0 && (
-                <View style={styles.resultGroupSection}>
-                  <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.sectionHeaderTitle}>PEOPLE</Text>
-                    <Text style={styles.sectionHeaderCount}>{groupedResults.friends.length}</Text>
-                  </View>
-                  {groupedResults.friends.map((item) => (
-                    <FriendResultRow
-                      key={`f_${item.id}`}
-                      item={item}
-                      currentAccent={currentAccent}
-                      onPress={() => handleSelectItem(item)}
-                    />
-                  ))}
-                </View>
-              )}
-            </View>
-          ) : (
-            /* Filtered Flat Results Stream */
-            <View style={styles.flatList}>
-              {results.map((item) => {
-                if (item.type === 'group') {
-                  return (
-                    <CircleResultRow
-                      key={`g_${item.id}`}
-                      item={item}
-                      formatCurrency={formatCurrency}
-                      currentAccent={currentAccent}
-                      onPress={() => handleSelectItem(item)}
-                    />
-                  );
-                }
-                if (item.type === 'expense') {
-                  return (
-                    <ExpenseResultRow
-                      key={`e_${item.id}`}
-                      item={item}
-                      formatCurrency={formatCurrency}
-                      currentAccent={currentAccent}
-                      onPress={() => handleSelectItem(item)}
-                    />
-                  );
-                }
-                if (item.type === 'settlement') {
-                  return (
-                    <SettlementResultRow
-                      key={`s_${item.id}`}
-                      item={item}
-                      formatCurrency={formatCurrency}
-                      currentAccent={currentAccent}
-                      onPress={() => handleSelectItem(item)}
-                    />
-                  );
-                }
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <FlatList<SearchDisplayRow>
+            style={styles.scrollArea}
+            data={displayRows}
+            keyExtractor={(row) => row.key}
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={[
+              styles.scrollContent,
+              styles.flatList,
+              { paddingBottom: insets.bottom + 32 },
+            ]}
+            renderItem={({ item: row }) => {
+              if (row.kind === 'header') {
                 return (
-                  <FriendResultRow
-                    key={`f_${item.id}`}
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.sectionHeaderTitle}>{row.title}</Text>
+                    <Text style={styles.sectionHeaderCount}>{row.count}</Text>
+                  </View>
+                );
+              }
+              const item = row.item;
+              if (item.type === 'group') {
+                return (
+                  <CircleResultRow
                     item={item}
+                    formatCurrency={formatCurrency}
                     currentAccent={currentAccent}
                     onPress={() => handleSelectItem(item)}
                   />
                 );
-              })}
-            </View>
-          )}
-        </ScrollView>
+              }
+              if (item.type === 'expense') {
+                return (
+                  <ExpenseResultRow
+                    item={item}
+                    formatCurrency={(val) => formatItemCurrency(val, item.currency)}
+                    currentAccent={currentAccent}
+                    onPress={() => handleSelectItem(item)}
+                  />
+                );
+              }
+              if (item.type === 'settlement') {
+                return (
+                  <SettlementResultRow
+                    item={item}
+                    formatCurrency={(val) => formatItemCurrency(val, item.currency)}
+                    currentAccent={currentAccent}
+                    onPress={() => handleSelectItem(item)}
+                  />
+                );
+              }
+              return (
+                <FriendResultRow
+                  item={item}
+                  currentAccent={currentAccent}
+                  onPress={() => handleSelectItem(item)}
+                />
+              );
+            }}
+          />
+        )}
       </SafeAreaView>
     </Modal>
   );
@@ -1314,6 +1388,18 @@ const styles = StyleSheet.create({
   },
   flatList: {
     paddingTop: 4,
+  },
+  loadingContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    paddingVertical: 48,
+  },
+  loadingText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: THEME.colors.textMuted,
   },
   explorationContainer: {
     paddingTop: 16,

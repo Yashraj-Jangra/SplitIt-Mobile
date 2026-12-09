@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   ExternalLink,
+  RotateCcw,
   Receipt,
   Handshake,
   Clock,
@@ -45,7 +46,12 @@ export default function NotificationPreferencesScreen() {
     DEFAULT_NOTIFICATION_PREFERENCES
   );
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [savedBanner, setSavedBanner] = useState(false);
+  const latestPrefsRef = useRef<UserNotificationPreferences>(DEFAULT_NOTIFICATION_PREFERENCES);
+  const committedPrefsRef = useRef<UserNotificationPreferences>(DEFAULT_NOTIFICATION_PREFERENCES);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const savedBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [permissionStatus, setPermissionStatus] = useState<{
     status: 'granted' | 'denied' | 'undetermined';
     canAskAgain: boolean;
@@ -67,50 +73,87 @@ export default function NotificationPreferencesScreen() {
     }, [checkPermission])
   );
 
-  useEffect(() => {
-    const load = async () => {
-      const data = await notificationService.getPreferences();
+  const loadPreferences = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const data = await notificationService.getPreferences({
+        forceRefresh: true,
+        throwOnError: true,
+      });
+      latestPrefsRef.current = data;
+      committedPrefsRef.current = data;
       setPrefs(data);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not load your notification settings. Check your connection and try again.'
+      );
+    } finally {
       setLoading(false);
-    };
-    load();
+    }
   }, []);
 
-  const triggerSave = async (updated: UserNotificationPreferences) => {
-    const previous = prefs;
+  useEffect(() => {
+    loadPreferences();
+    return () => {
+      if (savedBannerTimerRef.current) {
+        clearTimeout(savedBannerTimerRef.current);
+      }
+    };
+  }, [loadPreferences]);
+
+  const triggerSave = (buildNext: (current: UserNotificationPreferences) => UserNotificationPreferences) => {
+    const updated = buildNext(latestPrefsRef.current);
+    latestPrefsRef.current = updated;
     setPrefs(updated);
     haptics.toggleSwitch();
-    const ok = await notificationService.updatePreferences(updated);
-    if (!ok) {
-      setPrefs(previous);
-      haptics.error();
-      Alert.alert('Save Failed', 'Could not update notification preferences. Please check your connection and try again.');
-      return;
-    }
-    setSavedBanner(true);
-    setTimeout(() => setSavedBanner(false), 2000);
+
+    saveChainRef.current = saveChainRef.current.then(async () => {
+      const targetSnapshot = latestPrefsRef.current;
+      const ok = await notificationService.updatePreferences(targetSnapshot);
+      if (!ok) {
+        latestPrefsRef.current = committedPrefsRef.current;
+        setPrefs(committedPrefsRef.current);
+        haptics.error();
+        Alert.alert(
+          'Save Failed',
+          'Could not update notification preferences. Please check your connection and try again.'
+        );
+        return;
+      }
+      committedPrefsRef.current = targetSnapshot;
+      setSavedBanner(true);
+      if (savedBannerTimerRef.current) clearTimeout(savedBannerTimerRef.current);
+      savedBannerTimerRef.current = setTimeout(() => setSavedBanner(false), 2000);
+    });
   };
 
   const toggleGlobal = (key: 'inAppEnabled' | 'pushEnabled' | 'emailEnabled') => {
-    const updated = { ...prefs, [key]: !prefs[key] };
-    triggerSave(updated);
+    triggerSave((current) => ({ ...current, [key]: !current[key] }));
   };
 
   const toggleEventPush = (eventKey: keyof UserNotificationPreferences['events']) => {
-    const current =
-      prefs.events?.[eventKey] ||
-      DEFAULT_NOTIFICATION_PREFERENCES.events[eventKey] || { inApp: true, push: true, email: false };
-    const updated: UserNotificationPreferences = {
-      ...prefs,
-      events: {
-        ...(prefs.events || DEFAULT_NOTIFICATION_PREFERENCES.events),
-        [eventKey]: {
-          ...current,
-          push: !current.push,
+    triggerSave((current) => {
+      const currentEvent =
+        current.events?.[eventKey] ||
+        DEFAULT_NOTIFICATION_PREFERENCES.events[eventKey] || {
+          inApp: true,
+          push: true,
+          email: false,
+        };
+      return {
+        ...current,
+        events: {
+          ...(current.events || DEFAULT_NOTIFICATION_PREFERENCES.events),
+          [eventKey]: {
+            ...currentEvent,
+            push: !currentEvent.push,
+          },
         },
-      },
-    };
-    triggerSave(updated);
+      };
+    });
   };
 
   const getEventPushValue = (eventKey: keyof UserNotificationPreferences['events']): boolean => {
@@ -147,6 +190,32 @@ export default function NotificationPreferencesScreen() {
       {loading ? (
         <View style={styles.loadingContainer}>
           <QuantumSpinner size={36} color={THEME.colors.primary} />
+        </View>
+      ) : loadError ? (
+        <View style={styles.loadingContainer}>
+          <View style={{ paddingHorizontal: 28, alignItems: 'center', gap: 10 }}>
+            <ShieldAlert size={28} color={THEME.colors.negative} />
+            <Text style={styles.rowTitle}>Could Not Load Preferences</Text>
+            <Text style={[styles.rowSubtitle, { textAlign: 'center', fontSize: 12, lineHeight: 17 }]}>
+              {loadError}
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                haptics.tap();
+                loadPreferences();
+              }}
+              style={[
+                styles.systemStatusButton,
+                { backgroundColor: currentAccent.primary, flexDirection: 'row', gap: 6, marginTop: 6 },
+              ]}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading notification preferences"
+            >
+              <RotateCcw size={13} color={THEME.colors.primaryForeground} />
+              <Text style={styles.systemStatusButtonText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       ) : (
         <ScrollView

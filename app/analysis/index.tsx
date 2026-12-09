@@ -24,11 +24,16 @@ import {
 } from 'lucide-react-native';
 import { THEME } from '../../src/constants/theme';
 import { useAppTheme } from '../../src/contexts/theme.context';
+import { useAuth } from '../../src/contexts/auth.context';
 import { expenseService, UserTransactionItem } from '../../src/services/expense.service';
-import { groupService, GroupListItem } from '../../src/services/group.service';
 import { useCurrency } from '../../src/contexts/currency.context';
 import { CategoryIcon, getCategoryColor } from '../../src/utils/category-icons';
-import { parseExpenseDisplayDate, getTimelineBucket } from '../../src/utils/date-utils';
+import { resolvePersonalExpenseShare } from '../../src/utils/expense-normalize';
+import {
+  parseExpenseDisplayDate,
+  getTimelineBucket,
+  getPreviousComparisonWindow,
+} from '../../src/utils/date-utils';
 import { haptics } from '../../src/services/haptics.service';
 import { appEventEmitter } from '../../src/services/event-emitter';
 import {
@@ -36,6 +41,7 @@ import {
   DateRange,
 } from '../../src/components/common/DateRangePickerModal';
 import { SpendingTimelineChart, TimelineDataPoint } from '../../src/components/charts';
+import { ExpensesTabSkeleton } from '../../src/components/skeletons/GroupTabSkeleton';
 
 type DatePreset = 'this_month' | 'last_30' | 'last_90' | 'all' | 'custom';
 
@@ -70,13 +76,14 @@ export default function AnalysisScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { currentAccent } = useAppTheme();
+  const { user } = useAuth();
   const { formatCurrency } = useCurrency();
 
   const [expenses, setExpenses] = useState<UserTransactionItem[]>(() =>
     expenseService.getInMemoryUserExpenses()
   );
-  const [groups, setGroups] = useState<GroupListItem[]>(() =>
-    groupService.getInMemoryGroups()
+  const [isLoading, setIsLoading] = useState<boolean>(
+    () => expenseService.getInMemoryUserExpenses().length === 0
   );
   const [refreshing, setRefreshing] = useState(false);
 
@@ -92,15 +99,12 @@ export default function AnalysisScreen() {
 
   const loadData = useCallback(async (force = false) => {
     try {
-      const [fetchedExpenses, fetchedGroups] = await Promise.all([
-        expenseService.getUserExpenses(150, { forceRefresh: force }),
-        groupService.getUserGroups({ forceRefresh: force }),
-      ]);
+      const fetchedExpenses = await expenseService.getUserExpenses(Infinity, { forceRefresh: force });
       setExpenses(fetchedExpenses);
-      setGroups(fetchedGroups);
     } catch {
       // Fallback cleanly to memory state
     } finally {
+      setIsLoading(false);
       setRefreshing(false);
     }
   }, []);
@@ -183,14 +187,15 @@ export default function AnalysisScreen() {
     });
   }, [expenses, dateRange]);
 
+  const periodWindow = useMemo(() => {
+    if (!dateRange.from) return null;
+    return getPreviousComparisonWindow(dateRange.from, dateRange.to);
+  }, [dateRange]);
+
   // Previous Period Expenses for Trend Delta
   const previousPeriodExpenses = useMemo(() => {
-    if (!dateRange.from) return [];
-    const from = dateRange.from;
-    const to = dateRange.to || from;
-    const duration = to.getTime() - from.getTime();
-    const prevFrom = new Date(from.getTime() - duration - 1000);
-    const prevTo = new Date(from.getTime() - 1);
+    if (!periodWindow) return [];
+    const { prevFrom, prevTo } = periodWindow;
     const fallbackYear = prevTo.getFullYear();
 
     return expenses.filter((item) => {
@@ -198,16 +203,16 @@ export default function AnalysisScreen() {
       if (!d) return false;
       return d.getTime() >= prevFrom.getTime() && d.getTime() <= prevTo.getTime();
     });
-  }, [expenses, dateRange]);
+  }, [expenses, periodWindow]);
 
   // Aggregate Personal Metrics
   const analytics = useMemo(() => {
     const currentTotal = currentExpenses.reduce(
-      (acc, exp) => acc + Math.abs(Number(exp.yourShare ?? exp.amount) || 0),
+      (acc, exp) => acc + resolvePersonalExpenseShare(exp, user?.id),
       0
     );
     const previousTotal = previousPeriodExpenses.reduce(
-      (acc, exp) => acc + Math.abs(Number(exp.yourShare ?? exp.amount) || 0),
+      (acc, exp) => acc + resolvePersonalExpenseShare(exp, user?.id),
       0
     );
 
@@ -220,13 +225,8 @@ export default function AnalysisScreen() {
 
     // Days in current selection for daily burn
     let daysInPeriod = 30;
-    if (dateRange.from && dateRange.to) {
-      daysInPeriod = Math.max(
-        1,
-        Math.round((dateRange.to.getTime() - dateRange.from.getTime()) / (1000 * 60 * 60 * 24)) + 1
-      );
-    } else if (dateRange.from && !dateRange.to) {
-      daysInPeriod = 1;
+    if (periodWindow) {
+      daysInPeriod = periodWindow.daysInPeriod;
     } else if (currentExpenses.length > 0) {
       const timestamps = currentExpenses
         .map((e) => parseExpenseDisplayDate(e.rawDate, e.date)?.getTime() ?? NaN)
@@ -253,7 +253,7 @@ export default function AnalysisScreen() {
     let maxSingleExpenseAmount = 0;
 
     for (const item of currentExpenses) {
-      const userShare = Math.abs(Number(item.yourShare ?? item.amount) || 0);
+      const userShare = resolvePersonalExpenseShare(item, user?.id);
 
       // Track largest single purchase
       if (userShare > maxSingleExpenseAmount) {
@@ -315,16 +315,17 @@ export default function AnalysisScreen() {
       maxSingleExpenseAmount,
       totalCount: currentExpenses.length,
     };
-  }, [currentExpenses, previousPeriodExpenses, dateRange]);
+  }, [currentExpenses, previousPeriodExpenses, dateRange.from, periodWindow, user?.id]);
 
   // Timeline Data for SpendingTimelineChart
   const timelineData: TimelineDataPoint[] = useMemo(() => {
     const timelineMap: Record<string, { amount: number; label: string; fullDate: string }> = {};
+    const fallbackYear = (dateRange.to || dateRange.from)?.getFullYear();
 
     currentExpenses.forEach((item) => {
-      const d = parseExpenseDisplayDate(item.rawDate, item.date);
+      const d = parseExpenseDisplayDate(item.rawDate, item.date, fallbackYear);
       if (!d) return;
-      const userShare = Math.abs(Number(item.yourShare ?? item.amount) || 0);
+      const userShare = resolvePersonalExpenseShare(item, user?.id);
       const bucket = getTimelineBucket(d, frequency, 'en-US');
 
       if (!timelineMap[bucket.key]) {
@@ -340,7 +341,7 @@ export default function AnalysisScreen() {
         amount: val.amount,
         fullDate: val.fullDate,
       }));
-  }, [currentExpenses, frequency]);
+  }, [currentExpenses, frequency, dateRange.from, dateRange.to, user?.id]);
 
   // Find Peak Day
   const peakDayInfo = useMemo(() => {
@@ -546,9 +547,9 @@ export default function AnalysisScreen() {
               ]}
             >
               {datePreset === 'custom' && dateRange.from
-                ? `${dateRange.from.getDate()} ${dateRange.from.toLocaleString('en-US', {
-                    month: 'short',
-                  })}`
+                ? dateRange.to
+                  ? `${dateRange.from.getDate()} ${dateRange.from.toLocaleString('en-US', { month: 'short' })} – ${dateRange.to.getDate()} ${dateRange.to.toLocaleString('en-US', { month: 'short' })}`
+                  : `From ${dateRange.from.getDate()} ${dateRange.from.toLocaleString('en-US', { month: 'short' })}`
                 : 'Custom'}
             </Text>
           </TouchableOpacity>
@@ -569,6 +570,12 @@ export default function AnalysisScreen() {
           />
         }
       >
+        {isLoading && expenses.length === 0 ? (
+          <View style={styles.heroSection}>
+            <ExpensesTabSkeleton count={5} />
+          </View>
+        ) : (
+        <>
         {/* Open Editorial Financial Hero Card */}
         <View style={styles.heroSection}>
           <View style={styles.heroMetaRow}>
@@ -584,7 +591,7 @@ export default function AnalysisScreen() {
               </Text>
             </View>
 
-            {analytics.previousTotal > 0 && (
+            {dateRange.from && (analytics.previousTotal > 0 || analytics.currentTotal > 0) && (
               <View
                 style={[
                   styles.deltaPill,
@@ -891,6 +898,8 @@ export default function AnalysisScreen() {
             </View>
           )}
         </View>
+        </>
+        )}
       </ScrollView>
 
       {/* Date Range Picker Modal */}
@@ -900,7 +909,7 @@ export default function AnalysisScreen() {
         range={dateRange}
         onApplyRange={(appliedRange) => {
           setDateRange(appliedRange);
-          setDatePreset('custom');
+          setDatePreset(!appliedRange.from && !appliedRange.to ? 'all' : 'custom');
           setShowDatePickerModal(false);
         }}
         title="Select Time Frame"

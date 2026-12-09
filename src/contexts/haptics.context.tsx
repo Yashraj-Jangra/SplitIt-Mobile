@@ -16,6 +16,7 @@ import React, {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
 } from 'react';
 import { storageService } from '../services/storage.service';
 import { setHapticsEnabled } from '../services/haptics.service';
@@ -32,16 +33,23 @@ const HapticsContext = createContext<HapticsContextValue>({
 
 export function HapticsProvider({ children }: { children: React.ReactNode }) {
   const [enabled, setEnabledState] = useState(true);
+  const hasExplicitOverrideRef = useRef(false);
 
   useEffect(() => {
+    let isMounted = true;
     // Load persisted preference on mount
     storageService.getHapticsPreference().then((val) => {
+      if (!isMounted || hasExplicitOverrideRef.current) return;
       setHapticsEnabled(val);
       setEnabledState(val);
     });
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const setEnabled = useCallback(async (val: boolean) => {
+    hasExplicitOverrideRef.current = true;
     // 1. Update module state instantly — all in-flight haptic calls feel the change immediately
     setHapticsEnabled(val);
     // 2. Update React state so the Settings toggle re-renders

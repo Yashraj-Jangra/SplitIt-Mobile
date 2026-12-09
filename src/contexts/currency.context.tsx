@@ -34,6 +34,21 @@ export interface StoredCurrencyPreference {
 let _cachedCurrencySymbol = '₹';
 let _cachedCurrencyCode = 'INR';
 
+export function resolveLocaleForCurrency(code?: string): string {
+  switch ((code || _cachedCurrencyCode || '').toUpperCase()) {
+    case 'INR':
+      return 'en-IN';
+    case 'GBP':
+      return 'en-GB';
+    case 'EUR':
+      return 'en-IE';
+    case 'JPY':
+      return 'ja-JP';
+    default:
+      return 'en-US';
+  }
+}
+
 /**
  * Synchronous accessor for the current currency symbol.
  * Usable outside React components (services, utilities, background formatters).
@@ -56,9 +71,12 @@ export function formatCurrencyAmount(
     showSign?: boolean;
     decimals?: number;
     useGrouping?: boolean;
-  }
+  },
+  codeOverride?: string
 ): string {
   const sym = symbolOverride ?? _cachedCurrencySymbol;
+  const resolvedCode = codeOverride ?? _cachedCurrencyCode;
+  const locale = resolveLocaleForCurrency(resolvedCode);
   const num = typeof amount === 'string' ? parseFloat(amount) || 0 : typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
   const isNegative = num < -0.0001;
   const isPositive = num > 0.0001;
@@ -68,7 +86,7 @@ export function formatCurrencyAmount(
   const useGrouping = options?.useGrouping ?? true;
 
   const formattedNum = useGrouping
-    ? abs.toLocaleString('en-IN', {
+    ? abs.toLocaleString(locale, {
         minimumFractionDigits: decimals,
         maximumFractionDigits: decimals,
       })
@@ -194,9 +212,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         useGrouping?: boolean;
       }
     ) => {
-      return formatCurrencyAmount(amount, currencySymbol, options);
+      return formatCurrencyAmount(amount, currencySymbol, options, currencyCode);
     },
-    [currencySymbol]
+    [currencySymbol, currencyCode]
   );
 
   const value = useMemo(

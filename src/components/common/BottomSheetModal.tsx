@@ -66,6 +66,7 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
   const { progress } = useReanimatedKeyboardAnimation();
 
   const [isModalOpen, setIsModalOpen] = useState(visible);
+  const isModalOpenRef = useRef(false);
   const isClosingRef = useRef(false);
   const animationEpochRef = useRef(0);
   const closeFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -80,12 +81,19 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
     }
   }, []);
 
+  useEffect(() => {
+    return () => {
+      clearCloseFallbackTimer();
+    };
+  }, [clearCloseFallbackTimer]);
+
   const finalizeClose = useCallback(
     (epoch: number, callback?: () => void) => {
       if (animationEpochRef.current !== epoch) return;
       animationEpochRef.current += 1;
       clearCloseFallbackTimer();
       isClosingRef.current = false;
+      isModalOpenRef.current = false;
       setIsModalOpen(false);
       callback?.();
     },
@@ -98,6 +106,7 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
     cancelAnimation(backdropOpacity);
     cancelAnimation(translateY);
     isClosingRef.current = false;
+    isModalOpenRef.current = true;
     setIsModalOpen(true);
     backdropOpacity.value = 0;
     translateY.value = 500;
@@ -152,11 +161,13 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
 
   useEffect(() => {
     if (visible) {
-      animateOpen();
-    } else if (isModalOpen && !isClosingRef.current) {
+      if (!isModalOpenRef.current || isClosingRef.current) {
+        animateOpen();
+      }
+    } else if (isModalOpenRef.current && !isClosingRef.current) {
       animateClose();
     }
-  }, [visible, isModalOpen, animateOpen, animateClose]);
+  }, [visible, animateOpen, animateClose]);
 
   useEffect(() => {
     return () => {
@@ -289,6 +300,7 @@ export const BottomSheetModal = React.memo(function BottomSheetModal({
         <KeyboardAvoidingView
           behavior="padding"
           keyboardVerticalOffset={0}
+          pointerEvents="box-none"
           style={styles.keyboardWrap}
         >
           <Animated.View
@@ -357,6 +369,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.65)',
   },
   keyboardWrap: {
+    flex: 1,
     width: '100%',
     justifyContent: 'flex-end',
     maxHeight: '100%',

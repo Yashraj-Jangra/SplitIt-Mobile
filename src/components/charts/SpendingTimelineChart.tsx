@@ -5,9 +5,10 @@ import {
   StyleSheet,
   TouchableOpacity,
   LayoutChangeEvent,
-  GestureResponderEvent,
 } from 'react-native';
 import Svg, { Path, Defs, LinearGradient, Stop, Line, Circle } from 'react-native-svg';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 import { THEME } from '../../constants/theme';
 import { useAppTheme } from '../../contexts/theme.context';
 import { useCurrency } from '../../contexts/currency.context';
@@ -66,8 +67,8 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = React
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    setSelectedIndex((prev) => (prev !== null && prev < data.length ? prev : null));
-  }, [data.length]);
+    setSelectedIndex(null);
+  }, [data, frequency]);
 
   useEffect(() => {
     return () => {
@@ -152,10 +153,9 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = React
   }, [coordinates, paddingTop, plotHeight]);
 
   // Touch Scrubber Handler — Clamped horizontally across plot width
-  const handleTouch = useCallback(
-    (e: GestureResponderEvent) => {
+  const handleTouchX = useCallback(
+    (rawX: number) => {
       if (coordinates.length === 0) return;
-      const rawX = e.nativeEvent.locationX;
       const clampedX = Math.max(paddingLeft, Math.min(chartWidth - paddingRight, rawX));
 
       let closestIdx = 0;
@@ -177,7 +177,59 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = React
     [coordinates, selectedIndex, paddingLeft, chartWidth, paddingRight]
   );
 
+  const scheduleAutoDismiss = useCallback(() => {
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+    }
+    dismissTimerRef.current = setTimeout(() => {
+      setSelectedIndex(null);
+    }, 6000);
+  }, []);
+
+  const handleScrubStart = useCallback(
+    (rawX: number) => {
+      if (dismissTimerRef.current) {
+        clearTimeout(dismissTimerRef.current);
+      }
+      onScrubbingChange?.(true);
+      handleTouchX(rawX);
+    },
+    [onScrubbingChange, handleTouchX]
+  );
+
+  const handleScrubEnd = useCallback(() => {
+    onScrubbingChange?.(false);
+    scheduleAutoDismiss();
+  }, [onScrubbingChange, scheduleAutoDismiss]);
+
+  const timelineGesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .activeOffsetX([-4, 4])
+      .failOffsetY([-14, 14])
+      .onBegin((e) => {
+        'worklet';
+        runOnJS(handleScrubStart)(e.x);
+      })
+      .onUpdate((e) => {
+        'worklet';
+        runOnJS(handleTouchX)(e.x);
+      })
+      .onFinalize(() => {
+        'worklet';
+        runOnJS(handleScrubEnd)();
+      });
+
+    const tap = Gesture.Tap().onEnd((e) => {
+      'worklet';
+      runOnJS(handleTouchX)(e.x);
+      runOnJS(scheduleAutoDismiss)();
+    });
+
+    return Gesture.Race(pan, tap);
+  }, [handleScrubStart, handleTouchX, handleScrubEnd, scheduleAutoDismiss]);
+
   const selectedPoint = selectedIndex !== null && coordinates[selectedIndex] ? coordinates[selectedIndex] : null;
+  const singleRestingPoint = coordinates.length === 1 && !selectedPoint ? coordinates[0] : null;
 
   return (
     <View style={styles.container}>
@@ -234,41 +286,14 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = React
       </View>
 
       {/* SVG Canvas Area */}
-      <View
-        style={[styles.chartCanvasWrap, { height }]}
-        onLayout={onLayout}
-        onStartShouldSetResponder={() => true}
-        onMoveShouldSetResponder={() => true}
-        onStartShouldSetResponderCapture={() => true}
-        onMoveShouldSetResponderCapture={() => true}
-        onResponderGrant={(e) => {
-          if (dismissTimerRef.current) {
-            clearTimeout(dismissTimerRef.current);
-          }
-          onScrubbingChange?.(true);
-          handleTouch(e);
-        }}
-        onResponderMove={handleTouch}
-        onResponderRelease={() => {
-          onScrubbingChange?.(false);
-          if (dismissTimerRef.current) {
-            clearTimeout(dismissTimerRef.current);
-          }
-          dismissTimerRef.current = setTimeout(() => {
-            setSelectedIndex(null);
-          }, 6000);
-        }}
-        onResponderTerminate={() => {
-          onScrubbingChange?.(false);
-        }}
-        onResponderTerminationRequest={() => false}
-      >
-        {coordinates.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyText}>No spending timeline in selected range</Text>
-          </View>
-        ) : (
-          <Svg width={chartWidth} height={height} pointerEvents="none">
+      <GestureDetector gesture={timelineGesture}>
+        <View style={[styles.chartCanvasWrap, { height }]} onLayout={onLayout}>
+          {coordinates.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyText}>No spending timeline in selected range</Text>
+            </View>
+          ) : (
+            <Svg width={chartWidth} height={height} pointerEvents="none">
             <Defs>
               <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor={currentAccent.primary} stopOpacity={0.35} />
@@ -317,6 +342,37 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = React
               />
             ) : null}
 
+            {/* Single-Point Visible Anchor */}
+            {singleRestingPoint && (
+              <>
+                <Line
+                  x1={paddingLeft}
+                  y1={singleRestingPoint.y}
+                  x2={chartWidth - paddingRight}
+                  y2={singleRestingPoint.y}
+                  stroke={currentAccent.primary}
+                  strokeOpacity={0.28}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 4"
+                />
+                <Circle
+                  cx={singleRestingPoint.x}
+                  cy={singleRestingPoint.y}
+                  r={8}
+                  fill={currentAccent.primary}
+                  fillOpacity={0.22}
+                />
+                <Circle
+                  cx={singleRestingPoint.x}
+                  cy={singleRestingPoint.y}
+                  r={4.5}
+                  fill="#FFFFFF"
+                  stroke={currentAccent.primary}
+                  strokeWidth={2.5}
+                />
+              </>
+            )}
+
             {/* Scrubber vertical line & indicator dot */}
             {selectedPoint && (
               <>
@@ -358,7 +414,8 @@ export const SpendingTimelineChart: React.FC<SpendingTimelineChartProps> = React
             ))}
           </View>
         )}
-      </View>
+        </View>
+      </GestureDetector>
     </View>
   );
 });
@@ -418,7 +475,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.textMuted,
   },
   freqTextActive: {
-    color: '#FFFFFF',
+    color: THEME.colors.primaryForeground,
     fontWeight: '800',
   },
   chartCanvasWrap: {

@@ -10,6 +10,7 @@ import { safeValidDate } from '../utils/date-utils';
 
 export interface RecordSettlementParams {
   groupId: string;
+  groupName?: string;
   payerId: string;
   payerName: string;
   payeeId: string;
@@ -500,7 +501,10 @@ export const settlementService = {
       if (res.ok) {
         _cachedSettlementDetailsMap.delete(settlementId);
         if (currentUserId) {
-          await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
+          await Promise.all([
+            storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId)),
+            storageService.removeItem(STORAGE_KEYS.USER_SETTLEMENTS(currentUserId)),
+          ]);
         }
         expenseService.clearCache();
         groupService.invalidateCache(data.groupId);
@@ -533,7 +537,10 @@ export const settlementService = {
         _cachedSettlementDetailsMap.delete(settlementId);
         _settlementCommentsCache.delete(settlementId);
         if (currentUserId) {
-          await storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId));
+          await Promise.all([
+            storageService.removeItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId)),
+            storageService.removeItem(STORAGE_KEYS.USER_SETTLEMENTS(currentUserId)),
+          ]);
         }
         if (cachedDetail) {
           await groupService.removeRecordedSettlement(
@@ -561,14 +568,21 @@ export const settlementService = {
   async addSettlementComment(settlementId: string, commentText: string, groupId?: string): Promise<ExpenseHistoryLog> {
     const currentUser = await authService.getCachedUser();
     const userName = currentUser?.name || 'You';
+    const now = new Date();
+    const formattedTs = now.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      month: 'short',
+      day: 'numeric',
+    });
     const newLog: ExpenseHistoryLog = {
       id: `com_${Date.now()}`,
       type: 'comment',
       actorName: userName,
       actorAvatar: currentUser?.avatarUrl,
-      timestamp: 'Just now',
+      timestamp: formattedTs,
       timeAgo: 'Just now',
-      commentText,
+      commentText: commentText.trim(),
     };
     const existing = _settlementCommentsCache.get(settlementId) || [];
     _settlementCommentsCache.set(settlementId, [...existing, newLog]);
@@ -626,12 +640,14 @@ export const settlementService = {
         const settlementId = resData.id || `stl_${Date.now()}`;
         const rawDate = new Date();
         const activeCurrency = getActiveCurrencyCode();
+        const cachedGroup = params.groupId ? groupService.getInMemoryGroupDetail(params.groupId) : null;
+        const resolvedGroupName = params.groupName || cachedGroup?.name || 'Group Settlement';
 
         // 1. Pre-warm local settlement detail cache with exact amount
         const detailModel: SettlementDetailModel = {
           id: settlementId,
           groupId: params.groupId,
-          groupName: 'Settlement',
+          groupName: resolvedGroupName,
           amount: exactAmount,
           currency: activeCurrency,
           date: 'Today',
@@ -665,7 +681,10 @@ export const settlementService = {
         _cachedSettlementDetailsMap.set(settlementId, detailModel);
         const currentUserId = (await authService.getCachedUser())?.id || '';
         if (currentUserId) {
-          await storageService.setItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId), detailModel);
+          await Promise.all([
+            storageService.setItem(STORAGE_KEYS.SETTLEMENT_DETAIL(settlementId, currentUserId), detailModel),
+            storageService.removeItem(STORAGE_KEYS.USER_SETTLEMENTS(currentUserId)),
+          ]);
         }
 
         // 2. Pre-warm and update local group activity and balances with exact amount

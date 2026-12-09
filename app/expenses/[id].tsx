@@ -11,8 +11,11 @@ import {
   Alert,
   Modal,
   Platform,
+  Linking,
+  ActivityIndicator,
 } from 'react-native';
 import { QuantumSpinner } from '../../src/components/brand/QuantumLogo';
+import { BottomSheetModal } from '../../src/components/common/BottomSheetModal';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../../src/components/common/KeyboardStickyBottomBar';
@@ -81,6 +84,8 @@ export default function ExpenseDetailScreen() {
   const inMem = expenseService.getInMemoryExpenseDetails(expenseId);
   const [hasSplitLoaded, setHasSplitLoaded] = useState(() => areParticipantsValid(inMem?.participants));
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [splitLoadError, setSplitLoadError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const [expense, setExpense] = useState<ExpenseDetailModel | null>(() => {
     if (inMem) return inMem;
@@ -146,22 +151,32 @@ export default function ExpenseDetailScreen() {
 
   // Receipt Modal State
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
+  const [showReceiptActionSheet, setShowReceiptActionSheet] = useState(false);
+  const [isUpdatingReceipt, setIsUpdatingReceipt] = useState(false);
+  const [receiptImgLoading, setReceiptImgLoading] = useState(false);
+  const [receiptImgError, setReceiptImgError] = useState(false);
 
   const scrollViewRef = useRef<ScrollViewInstance>(null);
 
   const fetchExpense = async () => {
     try {
       setLoadError(null);
-      const data = await expenseService.getExpenseDetails(expenseId, groupId || undefined);
+      setSplitLoadError(null);
+      const data = await expenseService.getExpenseDetails(expenseId, groupId || rawGroupId || undefined);
       if (!data) {
         if (!expense && !params.title) {
           setLoadError('Expense could not be found or loaded.');
+        } else {
+          setSplitLoadError('Could not load full split breakdown.');
         }
         return;
       }
       setExpense(data);
       if (areParticipantsValid(data.participants)) {
         setHasSplitLoaded(true);
+        setSplitLoadError(null);
+      } else {
+        setSplitLoadError('Split breakdown is unavailable for this expense.');
       }
       const targetGId = data.groupId || groupId;
       if (targetGId) {
@@ -176,6 +191,8 @@ export default function ExpenseDetailScreen() {
     } catch (err: any) {
       if (!expense && !params.title) {
         setLoadError(err?.message || 'Failed to load expense details.');
+      } else {
+        setSplitLoadError(err?.message || 'Could not load split breakdown.');
       }
     } finally {
       setLoading(false);
@@ -200,7 +217,7 @@ export default function ExpenseDetailScreen() {
     return () => {
       active = false;
     };
-  }, [expenseId, groupId]);
+  }, [expenseId, rawGroupId]);
 
   const lastExpenseFetchRef = useRef<number>(Date.now());
 
@@ -217,22 +234,24 @@ export default function ExpenseDetailScreen() {
 
   useEffect(() => {
     const unsub = appEventEmitter.on('data-changed', (event) => {
+      if (event?.type === 'comment_added') return;
+      const activeGId = expense?.groupId || groupId || rawGroupId;
       if (
         !event ||
         event.expenseId === expenseId ||
-        event.groupId === groupId ||
+        (activeGId && event.groupId === activeGId) ||
         event.type === 'app_resumed' ||
         event.type === 'network_reconnected' ||
-        event.type === 'expense_updated' ||
-        event.type === 'comment_added'
+        event.type === 'expense_updated'
       ) {
         fetchExpense();
       }
     });
     return unsub;
-  }, [expenseId, groupId]);
+  }, [expenseId, groupId, rawGroupId, expense?.groupId]);
 
   const handleDelete = () => {
+    if (isDeleting || isUpdatingReceipt) return;
     if (!requireOnline('delete an expense')) return;
     haptics.warning();
     Alert.alert(
@@ -242,20 +261,27 @@ export default function ExpenseDetailScreen() {
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Delete',
+          style: 'destructive',
           onPress: async () => {
-            const amt = expense?.amount || parseFloat(params.amount || '0') || 0;
-            const targetGroupId = expense?.groupId || groupId;
-            const success = await expenseService.deleteExpense(expenseId, targetGroupId, amt);
-            if (success) {
-              haptics.saveSuccess();
-              if (router.canGoBack()) {
-                router.back();
+            if (isDeleting) return;
+            setIsDeleting(true);
+            try {
+              const amt = expense?.amount || parseFloat(params.amount || '0') || 0;
+              const targetGroupId = expense?.groupId || groupId || rawGroupId;
+              const success = await expenseService.deleteExpense(expenseId, targetGroupId, amt);
+              if (success) {
+                haptics.saveSuccess();
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.replace(targetGroupId ? `/groups/${targetGroupId}` : '/(tabs)/groups');
+                }
               } else {
-                router.replace(targetGroupId ? `/groups/${targetGroupId}` : '/(tabs)/groups');
+                haptics.error();
+                Alert.alert('Error', 'Failed to delete expense. Please try again.');
               }
-            } else {
-              haptics.error();
-              Alert.alert('Error', 'Failed to delete expense. Please try again.');
+            } finally {
+              setIsDeleting(false);
             }
           },
         },
@@ -264,38 +290,44 @@ export default function ExpenseDetailScreen() {
   };
 
   const handleOpenEdit = () => {
+    if (isDeleting) return;
     if (!requireOnline('edit this expense')) return;
     haptics.tap();
     router.push({
       pathname: '/expenses/new',
       params: {
         expenseId,
-        groupId: expense?.groupId || groupId,
+        groupId: expense?.groupId || groupId || rawGroupId,
       },
     });
   };
 
   const handleSendComment = async () => {
-    if (!requireOnline('post comments')) return;
     const text = commentInput.trim();
     if (!text || isSendingComment) return;
 
     setIsSendingComment(true);
     haptics.tap();
 
-    const newLog = await expenseService.addExpenseComment(expenseId, text, groupId || expense?.groupId);
-    setExpense((prev) => (prev ? { ...prev, logs: [...prev.logs, newLog] } : prev));
-    setCommentInput('');
-    setIsSendingComment(false);
-
-    // Scroll to bottom
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 200);
+    try {
+      const newLog = await expenseService.addExpenseComment(
+        expenseId,
+        text,
+        groupId || expense?.groupId || rawGroupId
+      );
+      setExpense((prev) => (prev ? { ...prev, logs: [newLog, ...prev.logs] } : prev));
+      setCommentInput('');
+    } catch {
+      haptics.error();
+      Alert.alert('Error', 'Could not save note on this device.');
+    } finally {
+      setIsSendingComment(false);
+    }
   };
 
-  const persistReceipt = async (url?: string) => {
-    if (!expense) return;
+  const persistReceipt = async (url: string | null) => {
+    if (!expense || isUpdatingReceipt) return;
+    setIsUpdatingReceipt(true);
     try {
       const targetGId = expense.groupId || groupId;
       const res = await expenseService.updateExpense(expenseId, {
@@ -310,10 +342,14 @@ export default function ExpenseDetailScreen() {
         splitType: expense.splitType,
         date: expense.rawDate || expense.date,
         payers: (expense.payers || []).map((p) => ({ userId: p.userId, amount: p.amount })),
-        participants: (expense.participants || []).map((p) => ({ userId: p.userId, amountOwed: p.amountOwed })),
+        participants: (expense.participants || []).map((p) => ({
+          userId: p.userId,
+          amountOwed: p.amountOwed,
+          ...(p.shares !== undefined ? { share: p.shares } : {}),
+        })),
       });
       if (res.success) {
-        setExpense((prev) => (prev ? { ...prev, receiptImageUrl: url } : prev));
+        setExpense((prev) => (prev ? { ...prev, receiptImageUrl: url || undefined } : prev));
         haptics.saveSuccess();
         Alert.alert(
           'Receipt Updated',
@@ -326,10 +362,14 @@ export default function ExpenseDetailScreen() {
     } catch {
       haptics.error();
       Alert.alert('Error', 'Could not save receipt image.');
+    } finally {
+      setIsUpdatingReceipt(false);
     }
   };
 
   const uploadAndPersistReceipt = async (localUri: string) => {
+    if (isUpdatingReceipt) return;
+    setIsUpdatingReceipt(true);
     try {
       const uploadedUrl = await expenseService.uploadReceiptImage(localUri);
       if (!uploadedUrl) {
@@ -340,67 +380,56 @@ export default function ExpenseDetailScreen() {
         );
         return;
       }
+      setIsUpdatingReceipt(false);
       await persistReceipt(uploadedUrl);
     } catch {
       haptics.error();
       Alert.alert('Upload Failed', 'Could not process or upload receipt image. Please try again.');
+    } finally {
+      setIsUpdatingReceipt(false);
     }
   };
 
-  const promptPickReceipt = () => {
-    Alert.alert('Attach Receipt', 'Choose receipt photo source', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Take Photo',
-        onPress: async () => {
-          const perm = await ImagePicker.requestCameraPermissionsAsync();
-          if (!perm.granted) {
-            Alert.alert('Permission Required', 'Camera permission is required to capture receipt photos.');
-            return;
-          }
-          const res = await ImagePicker.launchCameraAsync({
-            quality: 0.82,
-          });
-          if (!res.canceled && res.assets?.[0]?.uri) {
-            await uploadAndPersistReceipt(res.assets[0].uri);
-          }
-        },
-      },
-      {
-        text: 'Choose from Gallery',
-        onPress: async () => {
-          const res = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            quality: 0.82,
-          });
-          if (!res.canceled && res.assets?.[0]?.uri) {
-            await uploadAndPersistReceipt(res.assets[0].uri);
-          }
-        },
-      },
-    ]);
+  const handlePickReceiptSource = async (mode: 'camera' | 'library') => {
+    if (!requireOnline('update receipt photos')) return;
+    if (isUpdatingReceipt) return;
+    try {
+      if (mode === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert(
+            'Permission Required',
+            'Camera permission is required to capture receipt photos.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) },
+            ]
+          );
+          return;
+        }
+        const res = await ImagePicker.launchCameraAsync({ quality: 0.82 });
+        if (!res.canceled && res.assets?.[0]?.uri) {
+          await uploadAndPersistReceipt(res.assets[0].uri);
+        }
+      } else {
+        const res = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          quality: 0.82,
+        });
+        if (!res.canceled && res.assets?.[0]?.uri) {
+          await uploadAndPersistReceipt(res.assets[0].uri);
+        }
+      }
+    } catch {
+      haptics.error();
+      Alert.alert('Error', 'Could not access photo source. Please try again.');
+    }
   };
 
   const handleReceiptAction = async () => {
+    if (isUpdatingReceipt) return;
     haptics.tap();
-    if (expense?.receiptImageUrl) {
-      Alert.alert(
-        'Attached Receipt',
-        'Would you like to view, replace, or remove the receipt?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'View Fullscreen', onPress: () => setIsReceiptModalOpen(true) },
-          { text: 'Replace Photo', onPress: promptPickReceipt },
-          {
-            text: 'Remove Receipt',
-            style: 'destructive',
-            onPress: () => persistReceipt(undefined),
-          },
-        ]
-      );
-    } else {
-      promptPickReceipt();
-    }
+    setShowReceiptActionSheet(true);
   };
 
 
@@ -503,6 +532,8 @@ export default function ExpenseDetailScreen() {
         isCurrentUser: boolean;
         paidAmount: number;
         owedAmount: number;
+        shares?: number;
+        percentage?: number;
       }
     >();
 
@@ -531,6 +562,8 @@ export default function ExpenseDetailScreen() {
         isCurrentUser: isCurrent,
         paidAmount: paid,
         owedAmount: Number(p.amountOwed || 0),
+        shares: p.shares,
+        percentage: p.percentage,
       });
     });
 
@@ -653,27 +686,38 @@ export default function ExpenseDetailScreen() {
         <View style={styles.headerActions}>
           <TouchableOpacity
             onPress={handleReceiptAction}
-            style={styles.frostedIconButton}
+            disabled={isUpdatingReceipt || isDeleting}
+            style={[styles.frostedIconButton, (isUpdatingReceipt || isDeleting) && { opacity: 0.5 }]}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
             accessibilityLabel="Receipt photo"
           >
-            <Camera size={18} color={expense?.receiptImageUrl ? THEME.colors.success : THEME.colors.text} />
+            {isUpdatingReceipt ? (
+              <QuantumSpinner size={16} color={THEME.colors.text} />
+            ) : (
+              <Camera size={18} color={expense?.receiptImageUrl ? THEME.colors.success : THEME.colors.text} />
+            )}
           </TouchableOpacity>
 
           <TouchableOpacity
             onPress={handleDelete}
-            style={styles.frostedIconButton}
+            disabled={isDeleting}
+            style={[styles.frostedIconButton, isDeleting && { opacity: 0.5 }]}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
             accessibilityLabel="Delete expense"
           >
-            <Trash2 size={18} color={THEME.colors.critical} />
+            {isDeleting ? (
+              <QuantumSpinner size={16} color={THEME.colors.critical} />
+            ) : (
+              <Trash2 size={18} color={THEME.colors.critical} />
+            )}
           </TouchableOpacity>
 
           <TouchableOpacity
             onPress={handleOpenEdit}
-            style={styles.frostedIconButton}
+            disabled={isDeleting}
+            style={[styles.frostedIconButton, isDeleting && { opacity: 0.5 }]}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
             accessibilityLabel="Edit expense"
@@ -796,7 +840,26 @@ export default function ExpenseDetailScreen() {
               </View>
             </View>
 
-            {!hasSplitLoaded || !areParticipantsValid(participants) ? (
+            {splitLoadError && (!hasSplitLoaded || !areParticipantsValid(participants)) ? (
+              <View style={styles.splitErrorBlock}>
+                <Text style={styles.splitErrorText}>{splitLoadError}</Text>
+                <TouchableOpacity
+                  style={styles.splitRetryPill}
+                  onPress={() => {
+                    haptics.tap();
+                    fetchExpense();
+                  }}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry loading split breakdown"
+                >
+                  <RotateCcw size={13} color={currentAccent.primary} />
+                  <Text style={[styles.splitRetryPillText, { color: currentAccent.primary }]}>
+                    Retry
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : !hasSplitLoaded || !areParticipantsValid(participants) ? (
               <View style={styles.splitSkeletonBlock}>
                 <View style={styles.splitLoadingNotice}>
                   <QuantumSpinner size={16} color={currentAccent.primary} style={{ marginRight: 8 }} />
@@ -830,6 +893,7 @@ export default function ExpenseDetailScreen() {
                         <View style={styles.memberNameWrap}>
                           <View style={styles.nameBadgeRow}>
                             <Text
+                              numberOfLines={1}
                               style={[
                                 styles.splitMemberName,
                                 isViewer && styles.splitMemberNameUser,
@@ -843,6 +907,15 @@ export default function ExpenseDetailScreen() {
                               </View>
                             )}
                           </View>
+                          {(expense?.splitType === 'by_shares' || expense?.splitType === 'shares') &&
+                            member.shares !== undefined &&
+                            member.shares > 0 && (
+                              <Text style={styles.splitRatioMeta}>{member.shares}x shares</Text>
+                            )}
+                          {(expense?.splitType === 'by_percentage' || expense?.splitType === 'percentage') &&
+                            member.percentage !== undefined && (
+                              <Text style={styles.splitRatioMeta}>{member.percentage.toFixed(1)}%</Text>
+                            )}
                         </View>
                       </View>
 
@@ -853,7 +926,9 @@ export default function ExpenseDetailScreen() {
                           </Text>
                         )}
                         <Text style={styles.splitOwesText}>
-                          owes {currencySymbol}{member.owedAmount.toFixed(2)}
+                          {member.owedAmount <= 0 && member.paidAmount > 0
+                            ? 'owes nothing'
+                            : `owes ${currencySymbol}${member.owedAmount.toFixed(2)}`}
                         </Text>
                       </View>
                     </View>
@@ -938,7 +1013,7 @@ export default function ExpenseDetailScreen() {
                         {log.changes.map((ch, chIdx) => (
                           <View key={chIdx} style={styles.changeItemRow}>
                             <Text style={styles.changeFieldLabel}>{ch.field}:</Text>
-                            {ch.type === 'changed' ? (
+                            {ch.type === 'changed' && ch.from && ch.to ? (
                               <View style={styles.changeDiffRow}>
                                 <Text style={styles.changeFrom}>{ch.from}</Text>
                                 <ArrowRight size={10} color={THEME.colors.textMuted} />
@@ -959,7 +1034,9 @@ export default function ExpenseDetailScreen() {
                                 </Text>
                               </View>
                             ) : (
-                              <Text style={styles.changeGeneric}>{ch.from}</Text>
+                              <Text style={styles.changeGeneric}>
+                                {ch.detail || ch.to || ch.from}
+                              </Text>
                             )}
                           </View>
                         ))}
@@ -986,7 +1063,7 @@ export default function ExpenseDetailScreen() {
           <View style={styles.commentInputContainer}>
             <TextInput
               style={styles.commentTextInput}
-              placeholder="Add a comment..."
+              placeholder="Add a note (saved on this device)..."
               placeholderTextColor={THEME.colors.textMuted}
               value={commentInput}
               onChangeText={setCommentInput}
@@ -1013,6 +1090,73 @@ export default function ExpenseDetailScreen() {
 
 
 
+      {/* Receipt Action Sheet (Android-safe replacement for 4-button Alert) */}
+      <BottomSheetModal
+        visible={showReceiptActionSheet}
+        onClose={() => setShowReceiptActionSheet(false)}
+        title={expense?.receiptImageUrl ? 'Attached Receipt' : 'Attach Receipt'}
+        subtitle={expense?.receiptImageUrl ? 'View, replace, or remove this receipt' : 'Choose receipt photo source'}
+      >
+        <View style={styles.receiptActionList}>
+          {expense?.receiptImageUrl && (
+            <TouchableOpacity
+              style={styles.receiptActionRow}
+              onPress={() => {
+                setShowReceiptActionSheet(false);
+                setReceiptImgError(false);
+                setReceiptImgLoading(true);
+                setIsReceiptModalOpen(true);
+              }}
+            >
+              <ImageIcon size={18} color={THEME.colors.text} />
+              <Text style={styles.receiptActionText}>View Fullscreen</Text>
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            style={styles.receiptActionRow}
+            onPress={() => {
+              setShowReceiptActionSheet(false);
+              handlePickReceiptSource('camera');
+            }}
+          >
+            <Camera size={18} color={THEME.colors.text} />
+            <Text style={styles.receiptActionText}>
+              {expense?.receiptImageUrl ? 'Retake Photo' : 'Take Photo'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.receiptActionRow}
+            onPress={() => {
+              setShowReceiptActionSheet(false);
+              handlePickReceiptSource('library');
+            }}
+          >
+            <ImageIcon size={18} color={THEME.colors.text} />
+            <Text style={styles.receiptActionText}>
+              {expense?.receiptImageUrl ? 'Replace from Gallery' : 'Choose from Gallery'}
+            </Text>
+          </TouchableOpacity>
+
+          {expense?.receiptImageUrl && (
+            <TouchableOpacity
+              style={[styles.receiptActionRow, styles.receiptActionRowDanger]}
+              onPress={() => {
+                setShowReceiptActionSheet(false);
+                if (!requireOnline('remove receipt photo')) return;
+                persistReceipt(null);
+              }}
+            >
+              <Trash2 size={18} color={THEME.colors.critical} />
+              <Text style={[styles.receiptActionText, { color: THEME.colors.critical }]}>
+                Remove Receipt
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </BottomSheetModal>
+
       {/* Receipt Viewer Modal */}
       <Modal
         visible={isReceiptModalOpen}
@@ -1027,22 +1171,47 @@ export default function ExpenseDetailScreen() {
               <TouchableOpacity
                 onPress={() => setIsReceiptModalOpen(false)}
                 style={styles.modalCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close receipt preview"
               >
                 <X size={22} color={THEME.colors.text} />
               </TouchableOpacity>
             </View>
 
-            <View style={styles.receiptImageContainer}>
-              {expense?.receiptImageUrl ? (
-                <Image
-                  source={{ uri: expense.receiptImageUrl }}
-                  style={styles.fullReceiptImage}
-                  resizeMode="contain"
-                />
+            <ScrollView
+              contentContainerStyle={styles.receiptImageContainer}
+              maximumZoomScale={3}
+              minimumZoomScale={1}
+              centerContent
+              showsVerticalScrollIndicator={false}
+            >
+              {expense?.receiptImageUrl && !receiptImgError ? (
+                <>
+                  {receiptImgLoading && (
+                    <ActivityIndicator
+                      size="large"
+                      color={currentAccent.primary}
+                      style={styles.receiptViewerLoader}
+                    />
+                  )}
+                  <Image
+                    source={{ uri: expense.receiptImageUrl }}
+                    style={styles.fullReceiptImage}
+                    resizeMode="contain"
+                    onLoadStart={() => setReceiptImgLoading(true)}
+                    onLoadEnd={() => setReceiptImgLoading(false)}
+                    onError={() => {
+                      setReceiptImgLoading(false);
+                      setReceiptImgError(true);
+                    }}
+                  />
+                </>
               ) : (
-                <Text style={styles.noReceiptText}>No receipt image available.</Text>
+                <Text style={styles.noReceiptText}>
+                  {receiptImgError ? 'Unable to load receipt image.' : 'No receipt image available.'}
+                </Text>
               )}
-            </View>
+            </ScrollView>
           </SafeAreaView>
         </View>
       </Modal>
@@ -1332,11 +1501,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
   },
   splitMemberName: {
     fontSize: 14,
     fontWeight: '600',
     color: THEME.colors.text,
+    flexShrink: 1,
+  },
+  splitRatioMeta: {
+    fontSize: 11,
+    color: THEME.colors.textMuted,
+    fontWeight: '500',
   },
   splitMemberNameUser: {
     fontWeight: '700',
@@ -1385,6 +1561,31 @@ const styles = StyleSheet.create({
     color: THEME.colors.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.6,
+  },
+  splitErrorBlock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 14,
+  },
+  splitErrorText: {
+    flex: 1,
+    fontSize: 13,
+    color: THEME.colors.textSecondary,
+  },
+  splitRetryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: THEME.radius.full,
+    backgroundColor: THEME.colors.surfaceElevated,
+  },
+  splitRetryPillText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   avatarImg: {
     width: '100%',
@@ -1543,6 +1744,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexWrap: 'wrap',
+    flexShrink: 1,
   },
   changeFrom: {
     fontSize: 11,
@@ -1789,5 +1992,30 @@ const styles = StyleSheet.create({
   noReceiptText: {
     fontSize: 14,
     color: THEME.colors.textSecondary,
+  },
+  receiptViewerLoader: {
+    position: 'absolute',
+    zIndex: 2,
+  },
+  receiptActionList: {
+    paddingBottom: 12,
+    gap: 8,
+  },
+  receiptActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.surfaceElevated,
+  },
+  receiptActionRowDanger: {
+    backgroundColor: THEME.colors.dangerMuted,
+  },
+  receiptActionText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: THEME.colors.text,
   },
 });

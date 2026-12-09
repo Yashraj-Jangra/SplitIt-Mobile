@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -59,45 +59,78 @@ export default function TicketThreadScreen() {
   const [replyText, setReplyText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const isMountedRef = useRef(true);
+
+  const scheduleScrollToEnd = useCallback((delayMs: number) => {
+    const timer = setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }, delayMs);
+    timersRef.current.push(timer);
+  }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const onShow = () => {
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: true });
-      }, 60);
+      scheduleScrollToEnd(60);
     };
 
     const showSub = Keyboard.addListener(showEvent, onShow);
     return () => {
+      isMountedRef.current = false;
       showSub.remove();
+      timersRef.current.forEach((timer) => clearTimeout(timer));
+      timersRef.current = [];
     };
-  }, []);
+  }, [scheduleScrollToEnd]);
 
-  useEffect(() => {
-    let isMounted = true;
-    const load = async () => {
+  const loadTicket = useCallback(
+    async (forceRefresh = false) => {
+      if (!id) {
+        setLoading(false);
+        setLoadError('Missing ticket ID.');
+        return;
+      }
+      setLoading(true);
+      setLoadError(null);
       try {
-        const tickets = await supportService.getTickets();
+        const tickets = await supportService.getTickets({
+          forceRefresh,
+          throwOnError: true,
+        });
         const match = tickets.find((t) => t.id === id) || null;
-        if (isMounted) {
+        if (isMountedRef.current) {
           setTicket(match);
         }
-      } catch {
-        // Handle silently
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        const cached = supportService.getInMemoryTickets().find((t) => t.id === id) || null;
+        if (cached) {
+          setTicket(cached);
+          setLoadError(null);
+        } else {
+          setLoadError(
+            err instanceof Error && err.message
+              ? err.message
+              : 'Unable to load this ticket. Check your connection and try again.'
+          );
+        }
       } finally {
-        if (isMounted) {
+        if (isMountedRef.current) {
           setLoading(false);
         }
       }
-    };
-    load();
-    return () => {
-      isMounted = false;
-    };
-  }, [id]);
+    },
+    [id]
+  );
+
+  useEffect(() => {
+    loadTicket(false);
+  }, [loadTicket]);
 
   const handleSendReply = async () => {
     const text = replyText.trim();
@@ -122,9 +155,7 @@ export default function TicketThreadScreen() {
     );
     setReplyText('');
 
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 120);
+    scheduleScrollToEnd(120);
 
     try {
       const ok = await supportService.replyToTicket(ticket.id, text);
@@ -281,11 +312,28 @@ export default function TicketThreadScreen() {
             <ArrowLeft size={19} color={THEME.colors.text} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Ticket Not Found</Text>
+            <Text style={styles.headerTitle}>
+              {loadError ? 'Unable to Load Ticket' : 'Ticket Not Found'}
+            </Text>
           </View>
         </View>
         <View style={styles.loadingContainer}>
-          <Text style={styles.overviewSubject}>This support ticket could not be loaded.</Text>
+          <Text style={[styles.overviewSubject, { textAlign: 'center', paddingHorizontal: 28 }]}>
+            {loadError || 'This support ticket could not be found.'}
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              haptics.tap();
+              loadTicket(true);
+            }}
+            style={[styles.reopenButton, { marginTop: 14 }]}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading ticket"
+          >
+            <RotateCcw size={14} color={THEME.colors.text} />
+            <Text style={styles.reopenButtonText}>Retry</Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     );

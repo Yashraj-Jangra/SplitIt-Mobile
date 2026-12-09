@@ -50,9 +50,19 @@ function NavigationGate() {
   routerRef.current = router;
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
+  const isAuthReady = !isLoading && Boolean(user?.id);
+  const isAuthReadyRef = useRef(isAuthReady);
+  isAuthReadyRef.current = isAuthReady;
+  const pendingNotificationRouteRef = useRef<string | null>(null);
+  const didCheckColdStartRef = useRef(false);
   const lastNavigatedRouteRef = useRef<{ route: string; timestamp: number }>({ route: '', timestamp: 0 });
 
   const navigateFromNotification = useCallback((targetRoute: string) => {
+    if (!isAuthReadyRef.current) {
+      pendingNotificationRouteRef.current = targetRoute;
+      return;
+    }
+
     const now = Date.now();
     // Throttle duplicate navigation attempts within 800ms
     if (
@@ -81,9 +91,6 @@ function NavigationGate() {
   useEffect(() => {
     notificationService.initNotifications();
 
-    // Cold-start notification routing
-    notificationService.checkColdStartNotification(navigateFromNotification);
-
     // Proactively prompt for notification permission on initial install/launch if undetermined
     notificationService.getPermissionStatus().then((status) => {
       if (status.status === 'undetermined' && status.canAskAgain) {
@@ -91,15 +98,21 @@ function NavigationGate() {
       }
     }).catch(() => {});
 
-    if (user?.id) {
-      notificationService.registerForPushNotifications().catch(() => {});
-    }
-
     const sub = notificationService.setupResponseListener(navigateFromNotification);
     return () => {
       sub?.remove?.();
     };
-  }, [user?.id, navigateFromNotification]);
+  }, [navigateFromNotification]);
+
+  useEffect(() => {
+    if (isLoading || !user?.id) return;
+
+    notificationService.registerForPushNotifications().catch(() => {});
+    if (!didCheckColdStartRef.current) {
+      didCheckColdStartRef.current = true;
+      notificationService.checkColdStartNotification(navigateFromNotification);
+    }
+  }, [isLoading, user?.id, navigateFromNotification]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -107,13 +120,18 @@ function NavigationGate() {
     const inAuthGroup = segments[0] === '(auth)';
 
     if (!user && !inAuthGroup) {
-      // Redirect to login if unauthenticated
+      pendingNotificationRouteRef.current = null;
       router.replace('/(auth)/login');
     } else if (user && inAuthGroup) {
-      // Redirect to main tabs if already authenticated
       router.replace('/(tabs)');
+    } else if (user && pendingNotificationRouteRef.current) {
+      const pendingRoute = pendingNotificationRouteRef.current;
+      pendingNotificationRouteRef.current = null;
+      requestAnimationFrame(() => {
+        navigateFromNotification(pendingRoute);
+      });
     }
-  }, [user, isLoading, segments, router]);
+  }, [user, isLoading, segments, router, navigateFromNotification]);
 
   return (
     <ThemeProvider value={splitItNavTheme}>

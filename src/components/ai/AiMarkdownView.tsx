@@ -11,14 +11,59 @@ import {
   ViewStyle,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { useRouter } from 'expo-router';
 import { marked, Token, Tokens } from 'marked';
 import { Copy, Check, ExternalLink } from 'lucide-react-native';
 import { THEME } from '../../constants/theme';
 import { useAppTheme } from '../../contexts/theme.context';
 import { useCurrency } from '../../contexts/currency.context';
 import { haptics } from '../../services/haptics.service';
+import { API_BASE_URL } from '../../services/api-headers';
+import { sanitizeInternalAppRoute } from '../../utils/notification-routes';
 
 const ALLOWED_LINK_SCHEMES = /^(https?:|mailto:)/i;
+
+/**
+ * Normalizes AI markdown prose outside fenced code blocks while preserving tight lists
+ * and leaving code snippets untouched.
+ */
+export function normalizeAiMarkdown(raw: string): string {
+  const unescaped = raw.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n');
+  const segments = unescaped.split(/(```[\s\S]*?```)/g);
+
+  return segments
+    .map((segment, index) => {
+      if (index % 2 === 1) {
+        return segment;
+      }
+
+      const withTables = segment
+        .replace(/^[ \t]*•[ \t]*\[([ xX])\]/gm, '- [$1]')
+        .replace(/^[ \t]*•[ \t]+/gm, '* ')
+        .replace(/([^\n])\n(\|[^\n]+\|\n\|[-: |]+\|)/g, '$1\n\n$2');
+
+      const lines = withTables.split('\n');
+      const output: string[] = [];
+      const listLineRe = /^[ \t]*(?:[-*+]|\d+\.)\s+/;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const prev = i > 0 ? lines[i - 1] : '';
+        if (
+          i > 0 &&
+          listLineRe.test(line) &&
+          prev.trim().length > 0 &&
+          !listLineRe.test(prev) &&
+          !/^[ \t]*(?:#|>|\|)/.test(prev)
+        ) {
+          output.push('');
+        }
+        output.push(line);
+      }
+      return output.join('\n');
+    })
+    .join('');
+}
 
 export interface AiMarkdownViewProps {
   /** The markdown text to render */
@@ -93,11 +138,12 @@ function FencedCodeBlock({ text, lang }: { text: string; lang?: string }) {
 /**
  * Markdown Table Renderer with Column Width Synchronization & Alignment
  */
-function MarkdownTable({ token, isUser, accentColor, currencyRegex }: {
+function MarkdownTable({ token, isUser, accentColor, currencyRegex, onNavigateInternal }: {
   token: Tokens.Table;
   isUser?: boolean;
   accentColor: string;
   currencyRegex: RegExp;
+  onNavigateInternal?: (route: string) => void;
 }) {
   const numCols = token.header.length;
   const colAlignments = token.align || [];
@@ -149,7 +195,7 @@ function MarkdownTable({ token, isUser, accentColor, currencyRegex }: {
                     align === 'center' && styles.textAlignCenter,
                   ]}
                 >
-                  {renderInlineTokens(cell.tokens, isUser, accentColor, currencyRegex)}
+                  {renderInlineTokens(cell.tokens, isUser, accentColor, currencyRegex, onNavigateInternal)}
                 </Text>
               </View>
             );
@@ -186,7 +232,7 @@ function MarkdownTable({ token, isUser, accentColor, currencyRegex }: {
                       align === 'center' && styles.textAlignCenter,
                     ]}
                   >
-                    {renderInlineTokens(cell.tokens, isUser, accentColor, currencyRegex)}
+                    {renderInlineTokens(cell.tokens, isUser, accentColor, currencyRegex, onNavigateInternal)}
                   </Text>
                 </View>
               );
@@ -309,7 +355,8 @@ function renderInlineTokens(
   tokens?: Token[],
   isUser?: boolean,
   accentColor: string = THEME.colors.primary,
-  currencyRegex: RegExp = /(?:₹|\$|€|£|¥)[0-9,]+(?:\.[0-9]{1,2})?/g
+  currencyRegex: RegExp = /(?:₹|\$|€|£|¥)[0-9,]+(?:\.[0-9]{1,2})?/g,
+  onNavigateInternal?: (route: string) => void
 ): React.ReactNode {
   if (!tokens || tokens.length === 0) return null;
 
@@ -319,7 +366,7 @@ function renderInlineTokens(
         return (
           <Text key={i} style={[styles.strong, isUser && styles.userStrong]}>
             {token.tokens && token.tokens.length > 0
-              ? renderInlineTokens(token.tokens, isUser, accentColor, currencyRegex)
+              ? renderInlineTokens(token.tokens, isUser, accentColor, currencyRegex, onNavigateInternal)
               : renderTextWithCurrency(token.text, `str_${i}`, accentColor, currencyRegex)}
           </Text>
         );
@@ -328,7 +375,7 @@ function renderInlineTokens(
         return (
           <Text key={i} style={[styles.em, isUser && styles.userEm]}>
             {token.tokens && token.tokens.length > 0
-              ? renderInlineTokens(token.tokens, isUser, accentColor, currencyRegex)
+              ? renderInlineTokens(token.tokens, isUser, accentColor, currencyRegex, onNavigateInternal)
               : renderTextWithCurrency(token.text, `em_${i}`, accentColor, currencyRegex)}
           </Text>
         );
@@ -336,7 +383,7 @@ function renderInlineTokens(
       case 'paragraph':
         return (
           <React.Fragment key={i}>
-            {renderInlineTokens((token as Tokens.Paragraph).tokens, isUser, accentColor, currencyRegex)}
+            {renderInlineTokens((token as Tokens.Paragraph).tokens, isUser, accentColor, currencyRegex, onNavigateInternal)}
           </React.Fragment>
         );
 
@@ -350,7 +397,7 @@ function renderInlineTokens(
       case 'del':
         return (
           <Text key={i} style={styles.del}>
-            {renderInlineTokens(token.tokens, isUser, accentColor, currencyRegex)}
+            {renderInlineTokens(token.tokens, isUser, accentColor, currencyRegex, onNavigateInternal)}
           </Text>
         );
 
@@ -362,13 +409,20 @@ function renderInlineTokens(
             style={[styles.link, { color: accentColor }]}
             onPress={() => {
               const href = linkToken.href?.trim();
-              if (href && ALLOWED_LINK_SCHEMES.test(href)) {
+              if (!href) return;
+              const internalRoute = sanitizeInternalAppRoute(href, API_BASE_URL);
+              if (internalRoute && onNavigateInternal) {
+                haptics.tap();
+                onNavigateInternal(internalRoute);
+                return;
+              }
+              if (ALLOWED_LINK_SCHEMES.test(href)) {
                 haptics.tap();
                 Linking.openURL(href).catch(() => {});
               }
             }}
           >
-            {renderInlineTokens(linkToken.tokens, isUser, accentColor, currencyRegex) || linkToken.text}
+            {renderInlineTokens(linkToken.tokens, isUser, accentColor, currencyRegex, onNavigateInternal) || linkToken.text}
           </Text>
         );
       }
@@ -387,7 +441,7 @@ function renderInlineTokens(
         if (textToken.tokens && textToken.tokens.length > 0) {
           return (
             <React.Fragment key={i}>
-              {renderInlineTokens(textToken.tokens, isUser, accentColor, currencyRegex)}
+              {renderInlineTokens(textToken.tokens, isUser, accentColor, currencyRegex, onNavigateInternal)}
             </React.Fragment>
           );
         }
@@ -426,7 +480,8 @@ function renderList(
   depth: number,
   isUser: boolean,
   accentColor: string,
-  currencyRegex: RegExp
+  currencyRegex: RegExp,
+  onNavigateInternal?: (route: string) => void
 ): React.ReactNode {
   return (
     <View
@@ -494,13 +549,13 @@ function renderList(
             <View style={styles.listContentSlot}>
               {inlineTokens.length > 0 && (
                 <Text style={[styles.baseText, isUser && styles.userText]}>
-                  {renderInlineTokens(inlineTokens, isUser, accentColor, currencyRegex)}
+                  {renderInlineTokens(inlineTokens, isUser, accentColor, currencyRegex, onNavigateInternal)}
                 </Text>
               )}
 
               {/* Recursive Nested Sub-Lists */}
               {nestedLists.map((nestedList, nIdx) =>
-                renderList(nestedList, depth + 1, isUser, accentColor, currencyRegex)
+                renderList(nestedList, depth + 1, isUser, accentColor, currencyRegex, onNavigateInternal)
               )}
             </View>
           </View>
@@ -521,8 +576,15 @@ export const AiMarkdownView = React.memo(function AiMarkdownView({
   isUser = false,
   style,
 }: AiMarkdownViewProps) {
+  const router = useRouter();
   const { currentAccent } = useAppTheme();
   const { currencySymbol } = useCurrency();
+  const handleNavigateInternal = React.useCallback(
+    (route: string) => {
+      router.push(route as any);
+    },
+    [router]
+  );
 
   // Currency pattern with active context symbol support
   const currencyRegex = useMemo(() => {
@@ -534,14 +596,7 @@ export const AiMarkdownView = React.memo(function AiMarkdownView({
   // Parse markdown AST with marked.lexer and bullet / task list normalization
   const tokens = useMemo(() => {
     if (!content) return [];
-    const normalized = content
-      .replace(/\\r\\n/g, '\n')
-      .replace(/\\n/g, '\n')
-      .replace(/^[ \t]*•[ \t]*\[([ xX])\]/gm, '- [$1]')
-      .replace(/^[ \t]*•[ \t]+/gm, '* ')
-      .replace(/([^\n])\n(\|[^\n]+\|\n\|[-: |]+\|)/g, '$1\n\n$2')
-      .replace(/([^\n])\n([ \t]*[-*]\s+)/g, '$1\n\n$2')
-      .replace(/([^\n])\n([ \t]*[0-9]+\.\s+)/g, '$1\n\n$2');
+    const normalized = normalizeAiMarkdown(content);
     try {
       return marked.lexer(normalized);
     } catch {
@@ -564,7 +619,7 @@ export const AiMarkdownView = React.memo(function AiMarkdownView({
 
             return (
               <Text key={idx} style={[headingStyle, isUser && styles.userText]}>
-                {renderInlineTokens(hToken.tokens, isUser, currentAccent.primary, currencyRegex)}
+                {renderInlineTokens(hToken.tokens, isUser, currentAccent.primary, currencyRegex, handleNavigateInternal)}
               </Text>
             );
           }
@@ -574,7 +629,7 @@ export const AiMarkdownView = React.memo(function AiMarkdownView({
             return (
               <View key={idx} style={styles.paragraphWrap}>
                 <Text style={[styles.baseText, isUser && styles.userText]}>
-                  {renderInlineTokens(pToken.tokens, isUser, currentAccent.primary, currencyRegex)}
+                  {renderInlineTokens(pToken.tokens, isUser, currentAccent.primary, currencyRegex, handleNavigateInternal)}
                 </Text>
               </View>
             );
@@ -584,7 +639,7 @@ export const AiMarkdownView = React.memo(function AiMarkdownView({
             const listToken = token as Tokens.List;
             return (
               <React.Fragment key={idx}>
-                {renderList(listToken, 0, isUser, currentAccent.primary, currencyRegex)}
+                {renderList(listToken, 0, isUser, currentAccent.primary, currencyRegex, handleNavigateInternal)}
               </React.Fragment>
             );
           }
@@ -600,7 +655,7 @@ export const AiMarkdownView = React.memo(function AiMarkdownView({
                 ]}
               >
                 <Text style={styles.blockquoteText}>
-                  {renderInlineTokens(bqToken.tokens, isUser, currentAccent.primary, currencyRegex)}
+                  {renderInlineTokens(bqToken.tokens, isUser, currentAccent.primary, currencyRegex, handleNavigateInternal)}
                 </Text>
               </View>
             );
@@ -620,6 +675,7 @@ export const AiMarkdownView = React.memo(function AiMarkdownView({
                 isUser={isUser}
                 accentColor={currentAccent.primary}
                 currencyRegex={currencyRegex}
+                onNavigateInternal={handleNavigateInternal}
               />
             );
           }

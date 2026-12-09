@@ -10,8 +10,6 @@ import {
   Platform,
   Alert,
   Switch,
-  LayoutAnimation,
-  UIManager,
   Keyboard,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,6 +26,7 @@ import {
   Sparkles,
   Info,
   PieChart,
+  AlertTriangle,
 } from 'lucide-react-native';
 import { THEME } from '../../constants/theme';
 import { QuantumSpinner } from '../brand/QuantumLogo';
@@ -36,6 +35,7 @@ import { haptics } from '../../services/haptics.service';
 import { MASTER_CATEGORY_ICONS } from '../../utils/category-icons';
 import { useCurrency } from '../../contexts/currency.context';
 import { useAppTheme } from '../../contexts/theme.context';
+import { useNetwork } from '../../contexts/network.context';
 import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { KeyboardStickyBottomBar } from '../common/KeyboardStickyBottomBar';
 
@@ -71,13 +71,6 @@ const MASTER_CATEGORIES: MasterCategoryDef[] = [
   { key: 'Other', name: 'Miscellaneous', color: THEME.colors.categories.other },
 ];
 
-const triggerLayoutTransition = () => {
-  if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-    UIManager.setLayoutAnimationEnabledExperimental(true);
-  }
-  LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-};
-
 const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
   visible,
   onClose,
@@ -87,9 +80,11 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
   onSuccess,
 }) => {
   const insets = useSafeAreaInsets();
-  const { currencySymbol } = useCurrency();
+  const { currencySymbol, formatCurrency } = useCurrency();
   const { currentAccent } = useAppTheme();
+  const { requireOnline } = useNetwork();
   const CURRENCY_SYMBOL = currencySymbol;
+  const isSavingRef = useRef(false);
 
   const initialLimit = Number(initialBudget?.monthlyLimit ?? initialBudget?.totalMonthlyLimit ?? 25000);
   const [monthlyLimitStr, setMonthlyLimitStr] = useState<string>(initialLimit > 0 ? String(initialLimit) : '25000');
@@ -107,7 +102,8 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
     if (initialBudget?.categoryLimits) {
       Object.entries(initialBudget.categoryLimits).forEach(([k, v]) => {
         if (Number(v) > 0) {
-          existingCats[k] = String(v);
+          const mappedKey = k === 'Uncategorized' ? 'Other' : k;
+          existingCats[mappedKey] = String(v);
         }
       });
     }
@@ -162,7 +158,6 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
   const prevCategorySumRef = useRef(categoryAllocations.sum);
   useEffect(() => {
     if (monthlyLimitNum === 0 && categoryAllocations.sum > 0 && prevCategorySumRef.current !== categoryAllocations.sum) {
-      triggerLayoutTransition();
       setMonthlyLimitStr(String(categoryAllocations.sum));
     }
     prevCategorySumRef.current = categoryAllocations.sum;
@@ -170,12 +165,10 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
 
   const handlePresetSelect = (preset: number) => {
     haptics.tap();
-    triggerLayoutTransition();
     setMonthlyLimitStr(String(preset));
   };
 
   const handleCategoryLimitChange = (key: string, val: string) => {
-    triggerLayoutTransition();
     const cleaned = val.replace(/[^0-9]/g, '');
     setCategoryLimits((prev) => {
       const copy = { ...prev };
@@ -191,18 +184,18 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
   const handleAutoSumToTotal = () => {
     if (categoryAllocations.sum > 0) {
       haptics.confirm();
-      triggerLayoutTransition();
       setMonthlyLimitStr(String(categoryAllocations.sum));
     }
   };
 
   const handleClearAllCategories = () => {
     haptics.tick();
-    triggerLayoutTransition();
     setCategoryLimits({});
   };
 
   const handleSave = async () => {
+    if (isSavingRef.current) return;
+    if (!requireOnline('update group budgets')) return;
     if (monthlyLimitNum < 100) {
       haptics.warning();
       Alert.alert('Invalid Budget', `Please enter a monthly limit of at least ${currencySymbol}100.`);
@@ -213,11 +206,12 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
       haptics.warning();
       Alert.alert(
         'Category Allocation Error',
-        `Total category caps (${CURRENCY_SYMBOL}${categoryAllocations.sum.toLocaleString('en-IN')}) cannot exceed the monthly limit (${CURRENCY_SYMBOL}${monthlyLimitNum.toLocaleString('en-IN')}).`
+        `Total category caps (${formatCurrency(categoryAllocations.sum, { decimals: 0 })}) cannot exceed the monthly limit (${formatCurrency(monthlyLimitNum, { decimals: 0 })}).`
       );
       return;
     }
 
+    isSavingRef.current = true;
     setIsSaving(true);
     haptics.confirm();
 
@@ -251,11 +245,14 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
       haptics.error();
       Alert.alert('Error', err?.message || 'Failed to save group budget.');
     } finally {
+      isSavingRef.current = false;
       setIsSaving(false);
     }
   };
 
   const handleDisableBudget = () => {
+    if (isSavingRef.current) return;
+    if (!requireOnline('disable group budgets')) return;
     haptics.warning();
     Alert.alert(
       'Disable Budget?',
@@ -266,6 +263,8 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
           text: 'Disable Budget',
           style: 'destructive',
           onPress: async () => {
+            if (isSavingRef.current) return;
+            isSavingRef.current = true;
             setIsSaving(true);
             try {
               await groupService.updateGroupBudget(groupId, {
@@ -279,6 +278,7 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
             } catch (err: any) {
               Alert.alert('Error', err?.message || 'Failed to disable budget.');
             } finally {
+              isSavingRef.current = false;
               setIsSaving(false);
             }
           },
@@ -367,7 +367,7 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
                   >
                     <Sparkles size={11} color={currentAccent.primary} />
                     <Text style={[styles.quickSumBtnText, { color: currentAccent.primary }]}>
-                      Sync Sum ({CURRENCY_SYMBOL}{categoryAllocations.sum.toLocaleString('en-IN')})
+                      Sync Sum ({formatCurrency(categoryAllocations.sum, { decimals: 0 })})
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -380,7 +380,6 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
                   style={styles.heroAmountInput}
                   value={monthlyLimitStr}
                   onChangeText={(val) => {
-                    triggerLayoutTransition();
                     setMonthlyLimitStr(val.replace(/[^0-9]/g, ''));
                   }}
                   placeholder="25,000"
@@ -431,8 +430,8 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
                     ]}
                   >
                     {categoryAllocations.isOverTotal
-                      ? `Over by ${CURRENCY_SYMBOL}${categoryAllocations.diff.toLocaleString('en-IN')}`
-                      : `${CURRENCY_SYMBOL}${categoryAllocations.sum.toLocaleString('en-IN')} capped • ${CURRENCY_SYMBOL}${unallocatedAmount.toLocaleString('en-IN')} flexible`}
+                      ? `Over by ${formatCurrency(categoryAllocations.diff, { decimals: 0 })}`
+                      : `${formatCurrency(categoryAllocations.sum, { decimals: 0 })} capped • ${formatCurrency(unallocatedAmount, { decimals: 0 })} flexible`}
                   </Text>
                 </View>
 
@@ -518,7 +517,6 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
                 style={styles.accordionHeader}
                 onPress={() => {
                   haptics.tap();
-                  triggerLayoutTransition();
                   setIsCategoryExpanded(!isCategoryExpanded);
                 }}
                 activeOpacity={0.7}
@@ -552,7 +550,7 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
                     </View>
                     <Text style={styles.accordionSubtitle} numberOfLines={1}>
                       {categoryAllocations.list.length > 0
-                        ? `${CURRENCY_SYMBOL}${categoryAllocations.sum.toLocaleString('en-IN')} allocated`
+                        ? `${formatCurrency(categoryAllocations.sum, { decimals: 0 })} allocated`
                         : 'Optional spend limits per category'}
                     </Text>
                   </View>
@@ -643,7 +641,6 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
                 style={styles.accordionHeader}
                 onPress={() => {
                   haptics.tap();
-                  triggerLayoutTransition();
                   setIsAlertsExpanded(!isAlertsExpanded);
                 }}
                 activeOpacity={0.7}
@@ -750,6 +747,14 @@ const SetBudgetContent: React.FC<SetBudgetModalProps> = ({
             idlePaddingBottom={Platform.OS === 'ios' ? 14 : 12}
             bordered
           >
+            {categoryAllocations.isOverTotal && (
+              <View style={styles.footerOverflowWarning}>
+                <AlertTriangle size={13} color={THEME.colors.negative} />
+                <Text style={styles.footerOverflowText}>
+                  Category caps exceed limit by {formatCurrency(categoryAllocations.diff, { decimals: 0 })} — raise total limit or reduce caps
+                </Text>
+              </View>
+            )}
             <TouchableOpacity
               style={[
                 styles.saveBtn,
@@ -1216,6 +1221,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
     backgroundColor: THEME.colors.surface,
+  },
+  footerOverflowWarning: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: 'rgba(244, 63, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 63, 94, 0.3)',
+  },
+  footerOverflowText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '600',
+    color: THEME.colors.negativeLight,
   },
   saveBtn: {
     flexDirection: 'row',

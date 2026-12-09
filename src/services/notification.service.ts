@@ -131,6 +131,9 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: UserNotificationPreferences = {
 };
 
 let _cachedNotifications: InAppNotification[] = [];
+let _cachedPreferences: UserNotificationPreferences | null = null;
+let _inFlightNotifications: Promise<InAppNotification[]> | null = null;
+let _inFlightPrefs: Promise<UserNotificationPreferences> | null = null;
 let _lastHandledNotificationId: string | null = null;
 let _lastHandledNotificationTime = 0;
 
@@ -441,37 +444,73 @@ export const notificationService = {
   },
 
   /**
-   * List in-app notifications
+   * List in-app notifications with in-flight deduplication and optional strict error reporting.
    */
-  async getInAppNotifications(): Promise<InAppNotification[]> {
-    try {
+  async getInAppNotifications(options?: {
+    forceRefresh?: boolean;
+    throwOnError?: boolean;
+  }): Promise<InAppNotification[]> {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    const throwOnError = Boolean(options?.throwOnError);
+
+    if (!forceRefresh && _inFlightNotifications && !throwOnError) {
+      return _inFlightNotifications;
+    }
+
+    const executeFetch = async (): Promise<InAppNotification[]> => {
       const token = await authService.getToken();
+      if (!token) {
+        if (throwOnError) {
+          throw new Error('Sign in required to load notifications.');
+        }
+        return _cachedNotifications;
+      }
+
       const res = await fetch(`${API_BASE_URL}/api/notifications`, {
         headers: getAuthenticatedHeaders(token),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          const normalized: InAppNotification[] = data.map((item: any) => ({
-            ...item,
-            body: item.body || item.message || '',
-            message: item.message || item.body || '',
-            isRead: item.isRead !== undefined ? !!item.isRead : !!item.read,
-            read: item.isRead !== undefined ? !!item.isRead : !!item.read,
-            groupId: item.groupId || item.data?.groupId,
-            expenseId: item.expenseId || item.data?.expenseId,
-            settlementId: item.settlementId || item.data?.settlementId,
-          }));
-          _cachedNotifications = normalized;
-          return normalized;
+      if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        if (throwOnError) {
+          throw new Error(`Failed to load notifications (${res.status}).`);
         }
+        return _cachedNotifications;
       }
-    } catch {
-      // Fall through to cached / offline list
+
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        const normalized: InAppNotification[] = data.map((item: any) => ({
+          ...item,
+          body: item.body || item.message || '',
+          message: item.message || item.body || '',
+          isRead: item.isRead !== undefined ? !!item.isRead : !!item.read,
+          read: item.isRead !== undefined ? !!item.isRead : !!item.read,
+          groupId: item.groupId || item.data?.groupId,
+          expenseId: item.expenseId || item.data?.expenseId,
+          settlementId: item.settlementId || item.data?.settlementId,
+        }));
+        _cachedNotifications = normalized;
+        return normalized;
+      }
+      return _cachedNotifications;
+    };
+
+    if (throwOnError) {
+      return executeFetch();
     }
 
-    if (_cachedNotifications.length > 0) return _cachedNotifications;
-    return [];
+    const request = executeFetch()
+      .catch(() => _cachedNotifications)
+      .finally(() => {
+        if (_inFlightNotifications === request) {
+          _inFlightNotifications = null;
+        }
+      });
+
+    if (!forceRefresh) {
+      _inFlightNotifications = request;
+    }
+    return request;
   },
 
   /**
@@ -511,6 +550,7 @@ export const notificationService = {
         body: JSON.stringify({ read: true }),
       });
       if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
         _cachedNotifications = previousNotifications;
         appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
         return false;
@@ -542,6 +582,7 @@ export const notificationService = {
         headers: getAuthenticatedHeaders(token),
       });
       if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
         _cachedNotifications = previousNotifications;
         appEventEmitter.emit('data-changed', { type: 'notifications_updated' });
         return false;
@@ -555,29 +596,68 @@ export const notificationService = {
   },
 
   /**
-   * Fetch notification preferences
+   * Fetch notification preferences with optional strict error handling.
    */
-  async getPreferences(): Promise<UserNotificationPreferences> {
-    try {
+  async getPreferences(options?: {
+    forceRefresh?: boolean;
+    throwOnError?: boolean;
+  }): Promise<UserNotificationPreferences> {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    const throwOnError = Boolean(options?.throwOnError);
+
+    if (!forceRefresh && _inFlightPrefs && !throwOnError) {
+      return _inFlightPrefs;
+    }
+
+    const executeFetch = async (): Promise<UserNotificationPreferences> => {
       const token = await authService.getToken();
+      if (!token) {
+        if (throwOnError) {
+          throw new Error('Sign in required to load notification settings.');
+        }
+        return _cachedPreferences ?? DEFAULT_NOTIFICATION_PREFERENCES;
+      }
+
       const res = await fetch(`${API_BASE_URL}/api/notifications/prefs`, {
         headers: getAuthenticatedHeaders(token),
       });
-      if (res.ok) {
-        const data = await res.json();
-        return {
-          ...DEFAULT_NOTIFICATION_PREFERENCES,
-          ...data,
-          events: {
-            ...DEFAULT_NOTIFICATION_PREFERENCES.events,
-            ...(data.events || {}),
-          },
-        };
+      if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        if (throwOnError) {
+          throw new Error(`Failed to load notification preferences (${res.status}).`);
+        }
+        return _cachedPreferences ?? DEFAULT_NOTIFICATION_PREFERENCES;
       }
-    } catch {
-      // Fall through to defaults
+
+      const data = await res.json();
+      const merged: UserNotificationPreferences = {
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        ...data,
+        events: {
+          ...DEFAULT_NOTIFICATION_PREFERENCES.events,
+          ...(data.events || {}),
+        },
+      };
+      _cachedPreferences = merged;
+      return merged;
+    };
+
+    if (throwOnError) {
+      return executeFetch();
     }
-    return DEFAULT_NOTIFICATION_PREFERENCES;
+
+    const request = executeFetch()
+      .catch(() => _cachedPreferences ?? DEFAULT_NOTIFICATION_PREFERENCES)
+      .finally(() => {
+        if (_inFlightPrefs === request) {
+          _inFlightPrefs = null;
+        }
+      });
+
+    if (!forceRefresh) {
+      _inFlightPrefs = request;
+    }
+    return request;
   },
 
   /**
@@ -592,7 +672,21 @@ export const notificationService = {
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify(prefs),
       });
-      return res.ok;
+      if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        return false;
+      }
+      if (_cachedPreferences) {
+        _cachedPreferences = {
+          ..._cachedPreferences,
+          ...prefs,
+          events: {
+            ..._cachedPreferences.events,
+            ...(prefs.events || {}),
+          },
+        };
+      }
+      return true;
     } catch {
       return false;
     }

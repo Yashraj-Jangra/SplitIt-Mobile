@@ -29,6 +29,7 @@ import {
   Copy,
   Check,
   Square,
+  RotateCcw,
   Scale,
   Receipt,
   ShieldCheck,
@@ -57,6 +58,8 @@ interface ChatMessage {
   timestamp: string;
   proposal?: BudgetActionProposal;
   statusLabel?: string;
+  isError?: boolean;
+  retryPrompt?: string;
 }
 
 
@@ -116,10 +119,17 @@ export default function AiChatModal() {
 
   const scrollViewRef = useRef<ScrollViewInstance>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const isNearBottomRef = useRef(true);
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
   const isSessionLoadedRef = useRef(isSessionLoaded);
   isSessionLoadedRef.current = isSessionLoaded;
+
+  const clearScrollTimers = useCallback(() => {
+    scrollTimersRef.current.forEach((timer) => clearTimeout(timer));
+    scrollTimersRef.current = [];
+  }, []);
 
   // Persist session changes to AsyncStorage once settled (avoid writing every streamed token)
   useEffect(() => {
@@ -130,9 +140,10 @@ export default function AiChatModal() {
     }
   }, [messages, isSessionLoaded, isStreaming, groupId]);
 
-  // Abort active stream and flush chat history on unmount
+  // Abort active stream, clear timers, and flush chat history on unmount
   useEffect(() => {
     return () => {
+      clearScrollTimers();
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -141,10 +152,11 @@ export default function AiChatModal() {
         AsyncStorage.setItem(getStorageKey(groupId), JSON.stringify(messagesRef.current)).catch(() => {});
       }
     };
-  }, [groupId]);
+  }, [groupId, clearScrollTimers]);
 
   const userChatCount = useMemo(
-    () => messages.filter((m) => m.sender === 'user').length,
+    () =>
+      messages.filter((m, idx) => m.sender === 'user' && !messages[idx + 1]?.isError).length,
     [messages]
   );
   const isSessionLimitReached = userChatCount >= MAX_USER_CHATS;
@@ -154,21 +166,31 @@ export default function AiChatModal() {
     marginBottom: -keyboardHeight.value,
   }));
 
-  const scrollToEndThrottled = useCallback(() => {
-    scrollViewRef.current?.scrollToEnd({ animated: true });
-    setTimeout(() => {
+  const scrollToEndThrottled = useCallback(
+    (force = false) => {
+      if (!force && !isNearBottomRef.current) return;
+      clearScrollTimers();
       scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 60);
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 200);
-  }, []);
+      const t1 = setTimeout(() => {
+        if (force || isNearBottomRef.current) {
+          scrollViewRef.current?.scrollToEnd({ animated: true });
+        }
+      }, 60);
+      const t2 = setTimeout(() => {
+        if (force || isNearBottomRef.current) {
+          scrollViewRef.current?.scrollToEnd({ animated: true });
+        }
+      }, 200);
+      scrollTimersRef.current.push(t1, t2);
+    },
+    [clearScrollTimers]
+  );
 
   // Synchronized Keyboard Listener for auto-scrolling
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const showSub = Keyboard.addListener(showEvent, () => {
-      scrollToEndThrottled();
+      scrollToEndThrottled(false);
     });
 
     return () => {
@@ -240,11 +262,11 @@ export default function AiChatModal() {
     setStreamStage(null);
   }, []);
 
-  const handleSend = async (promptToSend?: string) => {
+  const handleSend = async (promptToSend?: string, retryAssistantId?: string) => {
     const text = (promptToSend || input).trim();
     if (!text || isStreaming) return;
 
-    if (isSessionLimitReached) {
+    if (!retryAssistantId && isSessionLimitReached) {
       haptics.warning();
       Alert.alert(
         'Session Limit Reached',
@@ -258,18 +280,26 @@ export default function AiChatModal() {
     }
 
     haptics.tap();
-    setInput('');
+    if (!retryAssistantId) {
+      setInput('');
+    }
+    isNearBottomRef.current = true;
 
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userMsgId = `msg_${Date.now()}`;
-    const assistantMsgId = `msg_${Date.now() + 1}`;
-
-    const newMessages: ChatMessage[] = [
-      ...messages,
-      { id: userMsgId, sender: 'user', text, timestamp: timeStr },
-      { id: assistantMsgId, sender: 'assistant', text: '', timestamp: timeStr },
-    ];
-    setMessages(newMessages);
+    const assistantMsgId = retryAssistantId || `msg_${Date.now() + 1}`;
+    const nextMessages: ChatMessage[] = retryAssistantId
+      ? messages.map((m) =>
+          m.id === retryAssistantId
+            ? { ...m, text: '', isError: false, retryPrompt: undefined, timestamp: timeStr }
+            : m
+        )
+      : [
+          ...messages,
+          { id: `msg_${Date.now()}`, sender: 'user', text, timestamp: timeStr },
+          { id: assistantMsgId, sender: 'assistant', text: '', timestamp: timeStr },
+        ];
+    setMessages(nextMessages);
+    scrollToEndThrottled(true);
 
     setIsStreaming(true);
     setStreamStage('Searching ledger & expenses...');
@@ -277,25 +307,33 @@ export default function AiChatModal() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    // Build history payload for backend
-    const historyPayload = newMessages.slice(-6).map((m) => ({
+    // Exclude errored turns and the blank assistant placeholder from backend history
+    const historySource = nextMessages.filter(
+      (m) => m.id !== assistantMsgId && !m.isError && m.text.trim().length > 0
+    );
+    const historyPayload = historySource.slice(-6).map((m) => ({
       role: m.sender === 'user' ? ('user' as const) : ('assistant' as const),
       content: m.text,
     }));
 
     try {
+      let receivedAnyOutput = false;
       await aiService.streamChat(
         text,
         groupId,
         (token) => {
+          if (token) receivedAnyOutput = true;
           setStreamStage(null);
           setMessages((prev) =>
-            prev.map((m) => (m.id === assistantMsgId ? { ...m, text: m.text + token } : m))
+            prev.map((m) =>
+              m.id === assistantMsgId ? { ...m, text: m.text + token, isError: false } : m
+            )
           );
         },
         (proposal) => {
+          receivedAnyOutput = true;
           setMessages((prev) =>
-            prev.map((m) => (m.id === assistantMsgId ? { ...m, proposal } : m))
+            prev.map((m) => (m.id === assistantMsgId ? { ...m, proposal, isError: false } : m))
           );
         },
         (status) => {
@@ -308,6 +346,20 @@ export default function AiChatModal() {
         setMessages((prev) =>
           prev.filter((m) => !(m.id === assistantMsgId && !m.text.trim()))
         );
+      } else if (!receivedAnyOutput) {
+        haptics.error();
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId && !m.text.trim()
+              ? {
+                  ...m,
+                  text: 'No response received from SplitIt AI. Please try again.',
+                  isError: true,
+                  retryPrompt: text,
+                }
+              : m
+          )
+        );
       }
     } catch (err) {
       haptics.error();
@@ -318,7 +370,7 @@ export default function AiChatModal() {
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantMsgId && !m.text.trim()
-            ? { ...m, text: `⚠️ ${errMessage}` }
+            ? { ...m, text: errMessage, isError: true, retryPrompt: text }
             : m
         )
       );
@@ -329,8 +381,8 @@ export default function AiChatModal() {
     }
   };
 
-  const handleApplyProposal = async (proposalId: string) => {
-    const applied = await aiService.applyBudgetProposal(proposalId);
+  const handleApplyProposal = async (proposalId: string, proposalGroupId?: string) => {
+    const applied = await aiService.applyBudgetProposal(proposalId, proposalGroupId || groupId);
     if (!applied) {
       haptics.error();
       Alert.alert(
@@ -408,7 +460,7 @@ export default function AiChatModal() {
   };
 
   useEffect(() => {
-    scrollToEndThrottled();
+    scrollToEndThrottled(false);
   }, [messages, isStreaming, scrollToEndThrottled]);
 
   // Show inline follow-up chips when conversation is active and not dismissed
@@ -486,7 +538,13 @@ export default function AiChatModal() {
             showsVerticalScrollIndicator={false}
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             keyboardShouldPersistTaps="handled"
-            onContentSizeChange={scrollToEndThrottled}
+            scrollEventThrottle={32}
+            onScroll={(e) => {
+              const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+              isNearBottomRef.current =
+                contentOffset.y + layoutMeasurement.height >= contentSize.height - 96;
+            }}
+            onContentSizeChange={() => scrollToEndThrottled(false)}
           >
           {/* Welcome State: Full Flagship Hero Starter Cards Grid */}
           {messages.length <= 1 && (
@@ -607,7 +665,7 @@ export default function AiChatModal() {
                         ) : (
                           <TouchableOpacity
                             style={[styles.applyButton, { backgroundColor: currentAccent.primary }]}
-                            onPress={() => handleApplyProposal(msg.proposal!.id)}
+                            onPress={() => handleApplyProposal(msg.proposal!.id, msg.proposal!.groupId)}
                             activeOpacity={0.85}
                           >
                             <Text style={styles.applyButtonText}>Approve & Apply to Group Ledger</Text>
@@ -617,11 +675,27 @@ export default function AiChatModal() {
                       </View>
                     )}
 
+                    {/* Error Retry Pill for failed responses */}
+                    {!isUser && msg.isError && msg.retryPrompt && !isStreaming && (
+                      <TouchableOpacity
+                        style={styles.retryActionButton}
+                        onPress={() => handleSend(msg.retryPrompt, msg.id)}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry last question"
+                      >
+                        <RotateCcw size={12} color={currentAccent.primary} />
+                        <Text style={[styles.retryActionText, { color: currentAccent.primary }]}>
+                          Retry
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+
                     {/* Message Footer / Copy Action (Hidden during thinking phase) */}
                     {(msg.text.trim().length > 0 || isUser) && (
                       <View style={styles.bubbleFooter}>
                         <Text style={styles.timestampText}>{msg.timestamp}</Text>
-                        {!isUser && msg.text.trim().length > 0 && (
+                        {!isUser && !msg.isError && msg.text.trim().length > 0 && (
                           <TouchableOpacity
                             onPress={() => handleCopyMessage(msg.id, msg.text)}
                             style={styles.copyAction}
@@ -732,7 +806,7 @@ export default function AiChatModal() {
                 multiline
                 maxLength={800}
                 onFocus={() => {
-                  scrollToEndThrottled();
+                  scrollToEndThrottled(true);
                 }}
               />
 
@@ -1274,6 +1348,23 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontWeight: '700',
     color: THEME.colors.primary,
+  },
+  retryActionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: THEME.radius.full,
+    backgroundColor: THEME.colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairlineLight,
+  },
+  retryActionText: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   // Budget Proposal Card
   proposalCard: {

@@ -33,6 +33,7 @@ import { authService, AuthUser } from '../../services/auth.service';
 import { useAuth } from '../../contexts/auth.context';
 import { useCurrency } from '../../contexts/currency.context';
 import { useAppTheme } from '../../contexts/theme.context';
+import { useNetwork } from '../../contexts/network.context';
 import { THEME } from '../../constants/theme';
 
 import { ActivityTabSkeleton, ActivityRowSkeleton } from '../skeletons/GroupTabSkeleton';
@@ -41,6 +42,7 @@ interface GroupHistoryTabProps {
   groupId: string;
   history?: HistoryEventItem[];
   loading?: boolean;
+  isArchived?: boolean;
   visibleCount?: number;
   isLoadingMore?: boolean;
   onLoadMore?: () => void;
@@ -174,7 +176,9 @@ const AccordionChangeItem = React.memo(function AccordionChangeItem({
   change,
 }: AccordionChangeItemProps) {
   const isComplex =
-    (change.field === 'Payers' || change.field === 'Split') &&
+    (change.field === 'Payers' ||
+      change.field === 'Split' ||
+      change.field === 'Participants') &&
     Boolean(change.from);
 
   // Evaluate hook unconditionally before early returns (Rules of Hooks)
@@ -232,6 +236,7 @@ interface HistoryEventRowProps {
   event: HistoryEventItem;
   isLast: boolean;
   isDeleted: boolean;
+  isArchived?: boolean;
   isAdmin: boolean;
   isExpanded: boolean;
   isItemRestoring: boolean;
@@ -247,6 +252,7 @@ const HistoryEventRow = React.memo(function HistoryEventRow({
   event,
   isLast,
   isDeleted,
+  isArchived = false,
   isAdmin,
   isExpanded,
   isItemRestoring,
@@ -297,6 +303,7 @@ const HistoryEventRow = React.memo(function HistoryEventRow({
   }
 
   const canRestore =
+    !isArchived &&
     (event.eventType === 'expense_deleted' || event.eventType === 'settlement_deleted') &&
     !event.restored;
 
@@ -477,6 +484,7 @@ export function GroupHistoryTab({
   groupId,
   history = [],
   loading = false,
+  isArchived = false,
   visibleCount,
   isLoadingMore = false,
   onLoadMore,
@@ -487,6 +495,7 @@ export function GroupHistoryTab({
   const router = useRouter();
   const { user } = useAuth();
   const { currentAccent } = useAppTheme();
+  const { requireOnline } = useNetwork();
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => user || authService.getInMemoryUser());
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -541,6 +550,11 @@ export function GroupHistoryTab({
   }, []);
 
   const handleRestore = useCallback(async (event: HistoryEventItem) => {
+    if (isArchived) {
+      Alert.alert('Group Archived', 'Restore this group from settings before restoring deleted items.');
+      return;
+    }
+    if (!requireOnline('restore deleted items')) return;
     try {
       setRestoringId(event.id);
       haptics.confirm();
@@ -567,7 +581,7 @@ export function GroupHistoryTab({
     } finally {
       setRestoringId(null);
     }
-  }, [currentUser?.id, onRefresh]);
+  }, [currentUser?.id, isArchived, onRefresh, requireOnline]);
 
   const handleDelete = useCallback((event: HistoryEventItem) => {
     if (!isAdmin) {
@@ -673,6 +687,7 @@ export function GroupHistoryTab({
                   event={event}
                   isLast={isLast}
                   isDeleted={isDeleted}
+                  isArchived={isArchived}
                   isAdmin={isAdmin}
                   isExpanded={Boolean(expandedEvents[event.id])}
                   isItemRestoring={restoringId === event.id}

@@ -44,7 +44,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
   onBudgetUpdated,
 }) => {
   const { currentAccent } = useAppTheme();
-  const { currencySymbol } = useCurrency();
+  const { currencySymbol, formatCurrency } = useCurrency();
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [modalVisible, setModalVisible] = useState<boolean>(false);
 
@@ -56,20 +56,12 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
 
   const handlePrevMonth = useCallback(() => {
     haptics.tap();
-    setSelectedDate((prev) => {
-      const d = new Date(prev);
-      d.setMonth(d.getMonth() - 1);
-      return d;
-    });
+    setSelectedDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
   }, []);
 
   const handleNextMonth = useCallback(() => {
     haptics.tap();
-    setSelectedDate((prev) => {
-      const d = new Date(prev);
-      d.setMonth(d.getMonth() + 1);
-      return d;
-    });
+    setSelectedDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
   }, []);
 
   const handleResetToCurrentMonth = useCallback(() => {
@@ -242,18 +234,36 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                   style={[
                     styles.statusPill,
                     {
-                      backgroundColor: statusStyle.pillBg,
-                      borderColor: statusStyle.pillBorder,
+                      backgroundColor:
+                        stats.isFutureMonth && stats.percentageUsed < 100
+                          ? 'rgba(255, 255, 255, 0.08)'
+                          : statusStyle.pillBg,
+                      borderColor:
+                        stats.isFutureMonth && stats.percentageUsed < 100
+                          ? THEME.colors.border
+                          : statusStyle.pillBorder,
                     },
                   ]}
                 >
-                  <Text style={[styles.statusPillText, { color: statusStyle.pillText }]}>
-                    {statusStyle.label}
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      {
+                        color:
+                          stats.isFutureMonth && stats.percentageUsed < 100
+                            ? THEME.colors.textSecondary
+                            : statusStyle.pillText,
+                      },
+                    ]}
+                  >
+                    {stats.isFutureMonth && stats.percentageUsed < 100 ? 'Upcoming' : statusStyle.label}
                   </Text>
                 </View>
 
                 <Text style={styles.daysLeftText}>
-                  {stats.daysRemaining === 0
+                  {stats.isFutureMonth
+                    ? `${stats.daysInMonth} days in ${stats.monthName}`
+                    : stats.daysRemaining === 0
                     ? `${stats.monthName} ended`
                     : `${stats.daysRemaining} ${stats.daysRemaining === 1 ? 'day' : 'days'} left in ${stats.monthName}`}
                 </Text>
@@ -272,11 +282,11 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                       stats.remainingBudget < 0 && styles.balanceAmountOverlimit,
                     ]}
                   >
-                    {currencySymbol}{Math.abs(stats.remainingBudget).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    {formatCurrency(Math.abs(stats.remainingBudget), { decimals: 0 })}
                   </Text>
 
                   <Text style={styles.balanceBudgetSubtext}>
-                    of {currencySymbol}{stats.monthlyLimit.toLocaleString('en-IN')} budget
+                    of {formatCurrency(stats.monthlyLimit, { decimals: 0 })} budget
                   </Text>
                 </View>
               </View>
@@ -311,17 +321,24 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
               <View style={styles.ribbonCol}>
                 <Text style={styles.ribbonLabel}>Spent So Far</Text>
                 <Text style={styles.ribbonValue}>
-                  {currencySymbol}{stats.totalSpentThisMonth.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  {formatCurrency(stats.totalSpentThisMonth, { decimals: 0 })}
                 </Text>
               </View>
 
               <View style={styles.ribbonDivider} />
 
               <View style={styles.ribbonCol}>
-                <Text style={styles.ribbonLabel}>Safe Daily Burn</Text>
+                <Text style={styles.ribbonLabel}>
+                  {stats.isFutureMonth ? 'Target Burn' : 'Safe Daily Burn'}
+                </Text>
                 <View style={styles.ribbonValueRow}>
                   <Text style={styles.ribbonValue}>
-                    {currencySymbol}{stats.dailySafeLimit.toFixed(0)}
+                    {formatCurrency(
+                      stats.isFutureMonth && stats.daysInMonth > 0
+                        ? stats.monthlyLimit / stats.daysInMonth
+                        : stats.dailySafeLimit,
+                      { decimals: 0 }
+                    )}
                   </Text>
                   <Text style={styles.ribbonValueUnit}>/day</Text>
                 </View>
@@ -330,55 +347,65 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
               <View style={styles.ribbonDivider} />
 
               <View style={styles.ribbonCol}>
-                <Text style={styles.ribbonLabel}>Projected Finish</Text>
+                <Text style={styles.ribbonLabel}>
+                  {stats.isFutureMonth ? 'Monthly Limit' : 'Projected Finish'}
+                </Text>
                 <Text
                   style={[
                     styles.ribbonValue,
-                    stats.projectedVariance > 0 && styles.ribbonValueWarning,
+                    !stats.isFutureMonth && stats.projectedVariance > 0 && styles.ribbonValueWarning,
                   ]}
                 >
-                  {currencySymbol}{stats.projectedMonthEndSpend.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  {formatCurrency(
+                    stats.isFutureMonth ? stats.monthlyLimit : stats.projectedMonthEndSpend,
+                    { decimals: 0 }
+                  )}
                 </Text>
               </View>
             </View>
           </View>
 
-          {/* Smart Pacing Recommendation Banner */}
+          {/* Smart Pacing Recommendation Banners (All active alerts & safe burn) */}
           {stats.suggestions.length > 0 && (
-            <View
-              style={[
-                styles.suggestionBanner,
-                stats.suggestions[0].type === 'danger' && styles.suggestionDanger,
-                stats.suggestions[0].type === 'warning' && styles.suggestionWarning,
-                stats.suggestions[0].type === 'success' && styles.suggestionSuccess,
-                stats.suggestions[0].type === 'info' && styles.suggestionInfo,
-              ]}
-            >
-              <View
-                style={[
-                  styles.suggestionIconWrap,
-                  stats.suggestions[0].type === 'danger' && styles.suggestionIconDanger,
-                  stats.suggestions[0].type === 'warning' && styles.suggestionIconWarning,
-                  stats.suggestions[0].type === 'success' && styles.suggestionIconSuccess,
-                  stats.suggestions[0].type === 'info' && styles.suggestionIconInfo,
-                ]}
-              >
-                {renderSuggestionIcon(stats.suggestions[0].type)}
-              </View>
+            <View style={styles.suggestionsStack}>
+              {stats.suggestions.map((suggestion) => (
+                <View
+                  key={suggestion.id}
+                  style={[
+                    styles.suggestionBanner,
+                    suggestion.type === 'danger' && styles.suggestionDanger,
+                    suggestion.type === 'warning' && styles.suggestionWarning,
+                    suggestion.type === 'success' && styles.suggestionSuccess,
+                    suggestion.type === 'info' && styles.suggestionInfo,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.suggestionIconWrap,
+                      suggestion.type === 'danger' && styles.suggestionIconDanger,
+                      suggestion.type === 'warning' && styles.suggestionIconWarning,
+                      suggestion.type === 'success' && styles.suggestionIconSuccess,
+                      suggestion.type === 'info' && styles.suggestionIconInfo,
+                    ]}
+                  >
+                    {renderSuggestionIcon(suggestion.type)}
+                  </View>
 
-              <View style={styles.suggestionTextCol}>
-                <View style={styles.suggestionTitleRow}>
-                  <Text style={styles.suggestionTitle}>{stats.suggestions[0].title}</Text>
-                  {stats.suggestions[0].tag && (
-                    <View style={styles.suggestionTagPill}>
-                      <Text style={styles.suggestionTagText}>{stats.suggestions[0].tag}</Text>
+                  <View style={styles.suggestionTextCol}>
+                    <View style={styles.suggestionTitleRow}>
+                      <Text style={styles.suggestionTitle}>{suggestion.title}</Text>
+                      {suggestion.tag && (
+                        <View style={styles.suggestionTagPill}>
+                          <Text style={styles.suggestionTagText}>{suggestion.tag}</Text>
+                        </View>
+                      )}
                     </View>
-                  )}
+                    <Text style={styles.suggestionDescription}>
+                      {suggestion.description}
+                    </Text>
+                  </View>
                 </View>
-                <Text style={styles.suggestionDescription}>
-                  {stats.suggestions[0].description}
-                </Text>
-              </View>
+              ))}
             </View>
           )}
 
@@ -400,8 +427,14 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
             ) : (
               <View style={styles.categoriesList}>
                 {stats.categoryBreakdowns.map((cat: CategorySpend) => {
-                  const IconComp = MASTER_CATEGORY_ICONS[cat.category] || Target;
-                  const catColor = MASTER_CATEGORY_COLORS[cat.category] || THEME.colors.primary;
+                  const IconComp =
+                    MASTER_CATEGORY_ICONS[cat.category] ||
+                    MASTER_CATEGORY_ICONS['Other'] ||
+                    Target;
+                  const catColor =
+                    MASTER_CATEGORY_COLORS[cat.category] ||
+                    MASTER_CATEGORY_COLORS['Other'] ||
+                    THEME.colors.primary;
 
                   return (
                     <View key={cat.category} style={styles.categoryItem}>
@@ -421,7 +454,9 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                               {cat.category}
                             </Text>
                             <Text style={styles.categoryExpenseCount}>
-                              {cat.expenseCount} {cat.expenseCount === 1 ? 'expense' : 'expenses'}
+                              {cat.expenseCount === 0
+                                ? 'No spend yet'
+                                : `${cat.expenseCount} ${cat.expenseCount === 1 ? 'expense' : 'expenses'}`}
                             </Text>
                           </View>
                         </View>
@@ -429,7 +464,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                         <View style={styles.categoryRight}>
                           {cat.allocatedLimit ? (
                             <Text style={styles.categoryCapText}>
-                              Cap: {currencySymbol}{cat.allocatedLimit.toLocaleString('en-IN')}
+                              Cap: {formatCurrency(cat.allocatedLimit, { decimals: 0 })}
                             </Text>
                           ) : null}
 
@@ -440,23 +475,32 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
                                 cat.isOverLimit && styles.categoryAmountOverLimit,
                               ]}
                             >
-                              {currencySymbol}{cat.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                              {formatCurrency(cat.amount, { decimals: 0 })}
                             </Text>
-                            <Text style={styles.categoryPercentText}>
-                              {cat.percentageOfSpend.toFixed(0)}%
+                            <Text
+                              style={[
+                                styles.categoryPercentText,
+                                cat.isOverLimit && { color: THEME.colors.negative, fontWeight: '700' },
+                              ]}
+                            >
+                              {(cat.percentageOfCap ?? cat.percentageOfSpend).toFixed(0)}%
                             </Text>
                           </View>
                         </View>
                       </View>
 
-                      {/* Mini Progress Bar */}
+                      {/* Mini Progress Bar (% of allocated cap when set, else % of total spend) */}
                       <View style={styles.categoryProgressTrack}>
                         <View
                           style={[
                             styles.categoryProgressFill,
                             {
-                              width: `${Math.min(100, Math.max(0, cat.percentageOfSpend))}%`,
-                              backgroundColor: cat.isOverLimit ? THEME.colors.negative : catColor,
+                              width: `${Math.min(100, Math.max(0, cat.percentageOfCap ?? cat.percentageOfSpend))}%`,
+                              backgroundColor: cat.isOverLimit
+                                ? THEME.colors.negative
+                                : cat.percentageOfCap !== undefined && cat.percentageOfCap >= 90
+                                ? THEME.colors.warning
+                                : catColor,
                             },
                           ]}
                         />
@@ -520,7 +564,7 @@ export const GroupBudgetTab: React.FC<GroupBudgetTabProps> = ({
 
                       <View style={styles.payerRight}>
                         <Text style={styles.payerAmount}>
-                          {currencySymbol}{spender.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                          {formatCurrency(spender.amount, { decimals: 0 })}
                         </Text>
                         <Text style={styles.payerPercent}>
                           {spender.percentage.toFixed(0)}%
@@ -783,6 +827,9 @@ const styles = StyleSheet.create({
     width: 1,
     height: 24,
     backgroundColor: THEME.colors.hairline,
+  },
+  suggestionsStack: {
+    gap: 8,
   },
   suggestionBanner: {
     borderRadius: 16,

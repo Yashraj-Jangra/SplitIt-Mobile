@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -32,6 +32,7 @@ import {
   Search,
   X,
   XCircle,
+  RotateCcw,
 } from 'lucide-react-native';
 import { THEME } from '../../src/constants/theme';
 import {
@@ -83,41 +84,56 @@ export default function SupportTicketsScreen() {
     () => supportService.getInMemoryTickets().length === 0
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TicketFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedFaqId, setExpandedFaqId] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
 
   const faqs = useMemo(() => supportService.getFaqs(), []);
 
-  const loadTickets = async () => {
+  const loadTickets = useCallback(async (forceRefresh = false) => {
     try {
-      const list = await supportService.getTickets();
+      const list = await supportService.getTickets({
+        forceRefresh,
+        throwOnError: true,
+      });
+      if (!isMountedRef.current) return;
       setTickets(list);
-    } catch {
-      // Offline fallback
+      setLoadError(null);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const cached = supportService.getInMemoryTickets();
+      if (cached.length > 0) {
+        setTickets(cached);
+        setLoadError(null);
+      } else {
+        setLoadError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to reach support server. Check your connection and try again.'
+        );
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
-    supportService.getTickets().then((list) => {
-      if (isMounted) {
-        setTickets(list);
-        setLoading(false);
-      }
-    });
+    isMountedRef.current = true;
+    loadTickets(false);
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
     };
-  }, []);
+  }, [loadTickets]);
 
   const handleRefresh = () => {
     setRefreshing(true);
     haptics.tap();
-    loadTickets();
+    loadTickets(true);
   };
 
   const toggleFaq = (faqId: string) => {
@@ -181,7 +197,7 @@ export default function SupportTicketsScreen() {
   const filteredTickets = useMemo(() => {
     return tickets.filter((t) => {
       // Tab filter
-      if (activeTab === 'open' && t.status === 'resolved') return false;
+      if (activeTab === 'open' && (t.status === 'resolved' || t.status === 'closed')) return false;
       if (activeTab === 'resolved' && t.status !== 'resolved' && t.status !== 'closed')
         return false;
 
@@ -435,6 +451,7 @@ export default function SupportTicketsScreen() {
                   value={searchQuery}
                   onChangeText={setSearchQuery}
                   autoCapitalize="none"
+                  returnKeyType="search"
                 />
                 {searchQuery.length > 0 && (
                   <TouchableOpacity
@@ -450,7 +467,30 @@ export default function SupportTicketsScreen() {
               </View>
             )}
 
-            {filteredTickets.length === 0 ? (
+            {loadError && tickets.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <View style={styles.emptyIconCircle}>
+                  <AlertCircle size={28} color={THEME.colors.negative} />
+                </View>
+                <Text style={styles.emptyTitle}>Could not load tickets</Text>
+                <Text style={styles.emptySubtitle}>{loadError}</Text>
+                <TouchableOpacity
+                  style={[styles.emptyCtaButton, { backgroundColor: currentAccent.primary }]}
+                  onPress={() => {
+                    haptics.tap();
+                    setLoading(true);
+                    setLoadError(null);
+                    loadTickets(true);
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry loading support tickets"
+                >
+                  <RotateCcw size={15} color={THEME.colors.primaryForeground} />
+                  <Text style={styles.emptyCtaText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : filteredTickets.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <View style={styles.emptyIconCircle}>
                   <LifeBuoy size={28} color={currentAccent.primary} />

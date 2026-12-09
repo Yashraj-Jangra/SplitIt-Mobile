@@ -22,6 +22,7 @@ export interface AppDataChangedEvent {
     | 'group_updated'
     | 'group_archived'
     | 'group_deleted'
+    | 'group_left'
     | 'budget_updated'
     | 'members_updated'
     | 'auth_logout'
@@ -31,7 +32,8 @@ export interface AppDataChangedEvent {
     | 'network_reconnected'
     | 'comment_added'
     | 'history_restored'
-    | 'history_deleted';
+    | 'history_deleted'
+    | 'demo_dismissed';
 }
 
 class AppEventEmitter {

@@ -1,17 +1,18 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   TextInput,
+  type TextInputInstance,
   Image,
   ActivityIndicator,
   Alert,
   Linking,
   ScrollView,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import Animated, { FadeIn, FadeInDown, FadeInUp } from 'react-native-reanimated';
 import {
@@ -31,7 +32,10 @@ import {
 import { THEME } from '../../src/constants/theme';
 import { useAppTheme } from '../../src/contexts/theme.context';
 import { useCurrency } from '../../src/contexts/currency.context';
+import { useNetwork } from '../../src/contexts/network.context';
 import { haptics } from '../../src/services/haptics.service';
+import { appEventEmitter } from '../../src/services/event-emitter';
+import { sanitizeCurrencyAmountInput } from '../../src/utils/expense-normalize';
 import { BottomSheetModal } from '../../src/components/common/BottomSheetModal';
 import {
   aiService,
@@ -43,8 +47,11 @@ type ScannerStep = 'PICKER' | 'PROCESSING' | 'REVIEW' | 'ERROR';
 
 export default function AiReceiptScannerScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ fromExpenseForm?: string }>();
+  const isFromExpenseForm = params.fromExpenseForm === '1';
   const { currentAccent } = useAppTheme();
   const { currencySymbol } = useCurrency();
+  const { requireOnline } = useNetwork();
 
   const [step, setStep] = useState<ScannerStep>('PICKER');
   const [capturedImageUri, setCapturedImageUri] = useState<string | null>(null);
@@ -55,8 +62,10 @@ export default function AiReceiptScannerScreen() {
   // Editable review states
   const [merchantInput, setMerchantInput] = useState('');
   const [amountInput, setAmountInput] = useState('');
+  const amountInputRef = useRef<TextInputInstance>(null);
 
   const stageIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const scanRequestTokenRef = useRef(0);
 
   const clearStageInterval = useCallback(() => {
     if (stageIntervalRef.current) {
@@ -65,14 +74,23 @@ export default function AiReceiptScannerScreen() {
     }
   }, []);
 
+  useEffect(() => {
+    return () => {
+      clearStageInterval();
+      scanRequestTokenRef.current += 1;
+    };
+  }, [clearStageInterval]);
+
   const handleClose = useCallback(() => {
     clearStageInterval();
+    scanRequestTokenRef.current += 1;
     haptics.tap();
     router.back();
   }, [clearStageInterval, router]);
 
   const handleProcessImage = useCallback(
     async (uri: string) => {
+      const requestToken = ++scanRequestTokenRef.current;
       setCapturedImageUri(uri);
       setStep('PROCESSING');
       setScanResult(null);
@@ -93,6 +111,7 @@ export default function AiReceiptScannerScreen() {
 
       try {
         const result = await aiService.scanReceipt(uri);
+        if (scanRequestTokenRef.current !== requestToken) return;
         clearStageInterval();
         haptics.confirm();
         setScanResult(result);
@@ -100,6 +119,7 @@ export default function AiReceiptScannerScreen() {
         setAmountInput(result.amount > 0 ? String(result.amount) : '');
         setStep('REVIEW');
       } catch (err: any) {
+        if (scanRequestTokenRef.current !== requestToken) return;
         clearStageInterval();
         haptics.error();
         if (err instanceof ReceiptScanError) {
@@ -119,6 +139,7 @@ export default function AiReceiptScannerScreen() {
   );
 
   const handleLaunchCamera = useCallback(async () => {
+    if (!requireOnline('scan a receipt with AI')) return;
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
@@ -157,9 +178,10 @@ export default function AiReceiptScannerScreen() {
       );
       setStep('ERROR');
     }
-  }, [handleProcessImage]);
+  }, [handleProcessImage, requireOnline]);
 
   const handleLaunchGallery = useCallback(async () => {
+    if (!requireOnline('scan a receipt with AI')) return;
     try {
       haptics.tap();
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -181,10 +203,11 @@ export default function AiReceiptScannerScreen() {
       );
       setStep('ERROR');
     }
-  }, [handleProcessImage]);
+  }, [handleProcessImage, requireOnline]);
 
   const handleResetToPicker = useCallback(() => {
     clearStageInterval();
+    scanRequestTokenRef.current += 1;
     haptics.tap();
     setCapturedImageUri(null);
     setScanResult(null);
@@ -196,26 +219,45 @@ export default function AiReceiptScannerScreen() {
     if (!scanResult) return;
     haptics.confirm();
 
-    const finalAmount = parseFloat(amountInput) || scanResult.amount || 0;
+    const cleanAmtStr = sanitizeCurrencyAmountInput(amountInput);
+    const parsedAmt = cleanAmtStr ? parseFloat(cleanAmtStr) || 0 : 0;
+    const finalAmountStr = parsedAmt > 0 ? String(parsedAmt) : '';
     const finalDescription = merchantInput.trim() || scanResult.description || 'Receipt';
+    const persistentImageUrl = scanResult.imageUrl || capturedImageUri || '';
+
+    if (isFromExpenseForm) {
+      appEventEmitter.emit('RECEIPT_SCANNED', {
+        amount: finalAmountStr,
+        description: finalDescription,
+        category: scanResult.category.sub,
+        masterCategory: scanResult.category.master,
+        date: scanResult.date,
+        receiptImageUrl: persistentImageUrl || undefined,
+      });
+      router.back();
+      return;
+    }
 
     router.replace({
       pathname: '/expenses/new',
       params: {
-        amount: String(finalAmount),
+        ...(finalAmountStr ? { amount: finalAmountStr } : {}),
         description: finalDescription,
         category: scanResult.category.sub,
-        ...(capturedImageUri || scanResult.imageUrl
-          ? { receiptImageUrl: capturedImageUri || scanResult.imageUrl }
-          : {}),
+        ...(scanResult.date ? { date: scanResult.date } : {}),
+        ...(persistentImageUrl ? { receiptImageUrl: persistentImageUrl } : {}),
       },
     });
-  }, [amountInput, capturedImageUri, merchantInput, router, scanResult]);
+  }, [amountInput, capturedImageUri, isFromExpenseForm, merchantInput, router, scanResult]);
 
   const handleManualEntry = useCallback(() => {
     haptics.tap();
-    router.replace('/expenses/new');
-  }, [router]);
+    if (isFromExpenseForm) {
+      router.back();
+    } else {
+      router.replace('/expenses/new');
+    }
+  }, [isFromExpenseForm, router]);
 
   // Dynamic titles and subtitles for bottom sheet
   const sheetTitle =
@@ -437,6 +479,8 @@ export default function AiReceiptScannerScreen() {
                       placeholder="Merchant Name"
                       placeholderTextColor={THEME.colors.textMuted}
                       maxLength={50}
+                      returnKeyType="next"
+                      onSubmitEditing={() => amountInputRef.current?.focus()}
                     />
                     <Pencil size={12} color={THEME.colors.textMuted} />
                   </View>
@@ -464,10 +508,12 @@ export default function AiReceiptScannerScreen() {
                     {currencySymbol}
                   </Text>
                   <TextInput
+                    ref={amountInputRef}
                     style={styles.amountInput}
                     value={amountInput}
-                    onChangeText={setAmountInput}
+                    onChangeText={(t) => setAmountInput(sanitizeCurrencyAmountInput(t))}
                     keyboardType="decimal-pad"
+                    returnKeyType="done"
                     placeholder="0.00"
                     placeholderTextColor={THEME.colors.textMuted}
                   />

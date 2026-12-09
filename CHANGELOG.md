@@ -4,6 +4,21 @@ All notable changes to the SplitIt Mobile application are documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.6] - 2026-12-09
+
+### 🔍 Practical UX, Calculation & Platform Polish
+- **Analytics, Settlements, Receipts & Expense Forms**:
+  - Attributed personal spend to true consumption (`yourOwed`) with open-window comparisons in `analysis/index.tsx`; fixed UPI zero-amount omission & return sync (`upi.ts`, `settlements/[id].tsx`, `settle/qr.tsx`, `settle/new.tsx`); fixed receipt scanner upload/stack return & expense edit sync, local notes prepending, and unsaved exit guards (`expenses/new.tsx`, `expenses/[id].tsx`).
+  - Kept reconciled live sublines (`splitBreakdown`/`splitPercentages`) and `handleToggleAll` reset in `SplitOptionsModal.tsx` while preserving pure state updaters, explicit `totalAmount <= 0` save validation, and direct `<TextInput>` focus tracking.
+- **Groups, Budgets, Home, Search, Charts & Pickers**:
+  - Added uncached offline retry states, leave-group flow, cover upload wiring, and fixed `'settlements'` search typo across `groups/[id]/*`; fixed Day-31 budget rollover, future-month surplus illusions, `% of cap` bars, and allocation overflow warnings (`budget-utils.ts`, `GroupBudgetTab.tsx`, `SetBudgetModal.tsx`).
+  - Migrated chart scrubbing to native RNGH `GestureDetector`, fixed 1-point timeline baselines, added quick month/year picking & 1D/7D range presets (`DatePickerModal`, `DateRangePickerModal`), prevented double `BottomSheetModal` opens, and virtualized full-history `UniversalSearchModal`.
+- **AI, Notifications, Support, Auth, Accessibility & Core**:
+  - Preserved fenced code blocks, tight lists, and internal deep links in `AiMarkdownView`; added near-bottom scroll locking, Retry controls, and budget cache invalidation in `ai/chat.tsx` & `ai.service.ts`.
+  - Hardened notifications & support with in-flight deduplication, serialized preference saves, `'closed'` ticket tab filtering fix, and offline retry UI; deferred cold-start notification routing until auth readiness (`app/_layout.tsx`), aligned 8-character password validation & autofill attributes across auth screens, honored OS Reduce Motion (`QuantumLogo`, `OfflineBanner`), updated RN stack info to `0.88`, removed redundant custom-scheme `autoVerify` (`app.json`), and hardened keyword specificity, cent-precision history diffs, and local `YYYY-MM-DD` balance history parsing in `@splitit/core`.
+
+---
+
 ## [1.3.5] - 2026-12-07
 
 ### 🛡️ Reliability, Auth & Sync Hardening

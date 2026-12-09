@@ -62,6 +62,9 @@ export default function NotificationsCenterScreen() {
     () => notificationService.getInMemoryNotifications().length === 0
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [permissionStatus, setPermissionStatus] = useState<{
     status: 'granted' | 'denied' | 'undetermined';
     canAskAgain: boolean;
@@ -77,37 +80,64 @@ export default function NotificationsCenterScreen() {
     }
   }, []);
 
-  const loadNotifications = useCallback(async () => {
-    const list = await notificationService.getInAppNotifications();
-    setNotifications(list);
-    setLoading(false);
-    setRefreshing(false);
+  const loadNotifications = useCallback(async (forceRefresh = false) => {
+    try {
+      const list = await notificationService.getInAppNotifications({
+        forceRefresh,
+        throwOnError: true,
+      });
+      if (!isMountedRef.current) return;
+      setNotifications(list);
+      setLoadError(null);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const cached = notificationService.getInMemoryNotifications();
+      if (cached.length > 0) {
+        setNotifications(cached);
+        setLoadError(null);
+      } else {
+        setLoadError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to reach notification server. Check your connection and try again.'
+        );
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       checkPermission();
-      loadNotifications();
+      loadNotifications(false);
     }, [checkPermission, loadNotifications])
   );
 
   useEffect(() => {
-    loadNotifications();
+    isMountedRef.current = true;
+    loadNotifications(false);
     const unsub = appEventEmitter.on('data-changed', (event) => {
       if (event?.type === 'notifications_updated') {
-        const cached = notificationService.getInMemoryNotifications();
-        if (cached && cached.length > 0) {
-          setNotifications(cached);
-        }
+        setNotifications(notificationService.getInMemoryNotifications());
       }
     });
-    return unsub;
+    return () => {
+      isMountedRef.current = false;
+      if (navTimerRef.current) {
+        clearTimeout(navTimerRef.current);
+      }
+      unsub();
+    };
   }, [loadNotifications]);
 
   const handleRefresh = () => {
     setRefreshing(true);
     haptics.tap();
-    loadNotifications();
+    loadNotifications(true);
   };
 
   const handleMarkAllRead = async () => {
@@ -130,7 +160,8 @@ export default function NotificationsCenterScreen() {
   const handleTapNotification = async (item: InAppNotification) => {
     if (isNavigatingRef.current) return;
     isNavigatingRef.current = true;
-    setTimeout(() => {
+    if (navTimerRef.current) clearTimeout(navTimerRef.current);
+    navTimerRef.current = setTimeout(() => {
       isNavigatingRef.current = false;
     }, 600);
 
@@ -143,99 +174,18 @@ export default function NotificationsCenterScreen() {
       notificationService.markNotificationRead(item.id);
     }
 
-    // Deep link navigation matching web getNotificationUrl logic
     const { type, groupId, expenseId, settlementId, data } = item;
-    const finalGroupId = groupId || data?.groupId;
-    const finalExpenseId = expenseId || data?.expenseId;
-    const finalSettlementId = settlementId || data?.settlementId;
-    const finalTicketId = data?.ticketId;
-    const finalUrl = data?.url;
-
-    if (finalUrl && typeof finalUrl === 'string') {
-      router.push(finalUrl as any);
-      return;
-    }
-
-    switch (type) {
-      case 'expense_added':
-      case 'expense_updated':
-      case 'expense_restored':
-        if (finalExpenseId && finalGroupId) {
-          router.push(`/expenses/${finalExpenseId}?groupId=${finalGroupId}` as any);
-        } else if (finalGroupId) {
-          router.push(`/groups/${finalGroupId}`);
-        }
-        break;
-
-      case 'expense_deleted':
-        if (finalGroupId) {
-          router.push(`/groups/${finalGroupId}`);
-        }
-        break;
-
-      case 'settlement_added':
-      case 'settlement_updated':
-      case 'settlement_restored':
-        if (finalSettlementId && finalGroupId) {
-          router.push({
-            pathname: '/settlements/[id]',
-            params: { id: finalSettlementId, groupId: finalGroupId },
-          } as any);
-        } else if (finalGroupId) {
-          router.push(`/groups/${finalGroupId}`);
-        }
-        break;
-
-      case 'settlement_deleted':
-      case 'group_updated':
-      case 'member_added':
-      case 'member_removed':
-      case 'balance_reminder':
-      case 'group_inactivity':
-        if (finalGroupId) {
-          router.push(`/groups/${finalGroupId}`);
-        }
-        break;
-
-      case 'budget_updated':
-      case 'budget_alert':
-      case 'budget_exceeded':
-        if (finalGroupId) {
-          router.push(`/groups/${finalGroupId}?tab=budget`);
-        }
-        break;
-
-      case 'payment_reminder':
-      case 'payment_confirmation_request':
-        if (finalSettlementId && finalGroupId) {
-          router.push({
-            pathname: '/settlements/[id]',
-            params: { id: finalSettlementId, groupId: finalGroupId },
-          } as any);
-        } else if (finalGroupId) {
-          router.push(`/groups/${finalGroupId}`);
-        }
-        break;
-
-      case 'support_reply':
-        if (finalTicketId) {
-          router.push(`/support/${finalTicketId}` as any);
-        } else {
-          router.push('/support');
-        }
-        break;
-
-      case 'monthly_summary':
-        router.push('/analysis');
-        break;
-
-      case 'broadcast_announcement':
-      case 'broadcast_critical':
-      default:
-        if (finalGroupId) {
-          router.push(`/groups/${finalGroupId}`);
-        }
-        break;
+    const targetRoute = notificationService.resolveNotificationRoute({
+      ...(data || {}),
+      type,
+      groupId: groupId || data?.groupId,
+      expenseId: expenseId || data?.expenseId,
+      settlementId: settlementId || data?.settlementId,
+      ticketId: data?.ticketId,
+      url: data?.url,
+    });
+    if (targetRoute) {
+      router.push(targetRoute as any);
     }
   };
 
@@ -660,7 +610,18 @@ export default function NotificationsCenterScreen() {
             />
           }
         >
-          {currentTabList.length === 0 ? (
+          {loadError && notifications.length === 0 ? (
+            <EmptyState
+              message="Couldn't load notifications"
+              subtitle={loadError}
+              onRetry={() => {
+                setLoading(true);
+                setLoadError(null);
+                loadNotifications(true);
+              }}
+              accentColor={currentAccent.primary}
+            />
+          ) : currentTabList.length === 0 ? (
             <EmptyState message={getEmptyMessage()} />
           ) : (
             currentTabList.map((item, index) => {
@@ -1047,16 +1008,39 @@ function NotificationItemRow({
   );
 }
 
-function EmptyState({ message }: { message: string }) {
+function EmptyState({
+  message,
+  subtitle = 'No notifications to show here right now.',
+  onRetry,
+  accentColor = THEME.colors.primary,
+}: {
+  message: string;
+  subtitle?: string;
+  onRetry?: () => void;
+  accentColor?: string;
+}) {
   return (
     <View style={styles.emptyContainer}>
       <View style={styles.emptyIconBox}>
         <Bell size={28} color={THEME.colors.textMuted} />
       </View>
       <Text style={styles.emptyTitle}>{message}</Text>
-      <Text style={styles.emptySubtitle}>
-        No notifications to show here right now.
-      </Text>
+      <Text style={styles.emptySubtitle}>{subtitle}</Text>
+      {onRetry && (
+        <TouchableOpacity
+          onPress={onRetry}
+          style={[
+            styles.disabledActionButton,
+            { backgroundColor: accentColor, marginTop: 14, flexDirection: 'row', gap: 6 },
+          ]}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Retry loading notifications"
+        >
+          <RotateCcw size={13} color={THEME.colors.primaryForeground} />
+          <Text style={styles.disabledActionText}>Retry</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }

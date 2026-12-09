@@ -1,5 +1,5 @@
 import { authService } from './auth.service';
-import { getAuthenticatedHeaders, API_BASE_URL } from './api-headers';
+import { getAuthenticatedHeaders, API_BASE_URL, notifyUnauthorizedIfNeeded } from './api-headers';
 import { getActiveCurrencySymbol } from '../contexts/currency.context';
 
 export type TicketCategory = 'general' | 'bug' | 'feature' | 'billing' | 'account';
@@ -72,6 +72,7 @@ const FAQS: FaqItem[] = [
 ];
 
 let _cachedTickets: SupportTicketItem[] = [];
+let _inFlightTickets: Promise<SupportTicketItem[]> | null = null;
 
 export const supportService = {
   /**
@@ -100,33 +101,71 @@ export const supportService = {
   /**
    * Fetch all support tickets for the current authenticated user
    */
-  async getTickets(): Promise<SupportTicketItem[]> {
-    try {
-      const token = await authService.getToken();
-      if (token) {
-        const res = await fetch(`${API_BASE_URL}/api/support`, {
-          headers: getAuthenticatedHeaders(token),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data)) {
-            _cachedTickets = data;
-            return data;
-          }
-        }
-      }
-    } catch {
-      // Fall back to existing in-memory cache (never fabricated mock tickets)
+  async getTickets(options?: {
+    forceRefresh?: boolean;
+    throwOnError?: boolean;
+  }): Promise<SupportTicketItem[]> {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    const throwOnError = Boolean(options?.throwOnError);
+
+    if (!forceRefresh && _inFlightTickets && !throwOnError) {
+      return _inFlightTickets;
     }
 
-    return _cachedTickets;
+    const executeFetch = async (): Promise<SupportTicketItem[]> => {
+      const token = await authService.getToken();
+      if (!token) {
+        if (throwOnError) {
+          throw new Error('Sign in required to load support tickets.');
+        }
+        return _cachedTickets;
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/support`, {
+        headers: getAuthenticatedHeaders(token),
+      });
+      if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        if (throwOnError) {
+          throw new Error(`Failed to load support tickets (${res.status}).`);
+        }
+        return _cachedTickets;
+      }
+
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        _cachedTickets = data;
+        return data;
+      }
+      return _cachedTickets;
+    };
+
+    if (throwOnError) {
+      return executeFetch();
+    }
+
+    const request = executeFetch()
+      .catch(() => _cachedTickets)
+      .finally(() => {
+        if (_inFlightTickets === request) {
+          _inFlightTickets = null;
+        }
+      });
+
+    if (!forceRefresh) {
+      _inFlightTickets = request;
+    }
+    return request;
   },
 
   /**
    * Fetch single ticket by ID
    */
-  async getTicketById(ticketId: string): Promise<SupportTicketItem | null> {
-    const list = await this.getTickets();
+  async getTicketById(
+    ticketId: string,
+    options?: { forceRefresh?: boolean; throwOnError?: boolean }
+  ): Promise<SupportTicketItem | null> {
+    const list = await this.getTickets(options);
     return list.find((t) => t.id === ticketId) || null;
   },
 
@@ -152,6 +191,7 @@ export const supportService = {
       });
 
       if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
         const errData = await res.json().catch(() => ({}));
         return {
           success: false,
@@ -214,6 +254,7 @@ export const supportService = {
       });
 
       if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
         return false;
       }
 
@@ -260,7 +301,10 @@ export const supportService = {
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ status: 'resolved' }),
       });
-      if (!res.ok) return false;
+      if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        return false;
+      }
 
       _cachedTickets = _cachedTickets.map((t) =>
         t.id === ticketId
@@ -286,7 +330,10 @@ export const supportService = {
         headers: getAuthenticatedHeaders(token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ status: 'open' }),
       });
-      if (!res.ok) return false;
+      if (!res.ok) {
+        notifyUnauthorizedIfNeeded(res.status, token);
+        return false;
+      }
 
       _cachedTickets = _cachedTickets.map((t) =>
         t.id === ticketId

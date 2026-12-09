@@ -1,5 +1,5 @@
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   Alert,
   Platform,
   Image,
+  BackHandler,
 } from 'react-native';
 import { QuantumSpinner } from '../../../src/components/brand/QuantumLogo';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +28,8 @@ import {
   DollarSign,
   Lock,
   UserMinus,
+  AlertCircle,
+  LogOut,
 } from 'lucide-react-native';
 import { THEME } from '../../../src/constants/theme';
 import { groupService, GroupDetailData, GroupMember, RegisteredUser } from '../../../src/services/group.service';
@@ -34,6 +37,7 @@ import { authService, AuthUser } from '../../../src/services/auth.service';
 import { settingsService, FALLBACK_GROUP_COVER_IMAGES } from '../../../src/services/settings.service';
 import { useAppTheme } from '../../../src/contexts/theme.context';
 import { useCurrency } from '../../../src/contexts/currency.context';
+import { useNetwork } from '../../../src/contexts/network.context';
 import { haptics } from '../../../src/services/haptics.service';
 import { BottomSheetModal } from '../../../src/components/common/BottomSheetModal';
 import { SetBudgetModal } from '../../../src/components/groups/SetBudgetModal';
@@ -43,7 +47,8 @@ export default function GroupSettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { currentAccent } = useAppTheme();
-  const { currencySymbol } = useCurrency();
+  const { formatCurrency } = useCurrency();
+  const { requireOnline } = useNetwork();
   const { id } = useLocalSearchParams<{ id: string }>();
   const targetId = Array.isArray(id) ? id[0] : (id || '1');
   const { handleBack } = useSafeBack({ fallbackRoute: `/groups/${targetId}` });
@@ -64,9 +69,11 @@ export default function GroupSettingsScreen() {
       FALLBACK_GROUP_COVER_IMAGES[0]
   );
   const [isLoading, setIsLoading] = useState(!group);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isLeaving, setIsLeaving] = useState(false);
 
   // Modals state
   const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
@@ -75,42 +82,29 @@ export default function GroupSettingsScreen() {
   // Add Member state
   const [allUsers, setAllUsers] = useState<RegisteredUser[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
+  const [usersLoadError, setUsersLoadError] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedNewMembers, setSelectedNewMembers] = useState<RegisteredUser[]>([]);
   const [isSubmittingMembers, setIsSubmittingMembers] = useState(false);
 
-  const refreshGroup = useCallback(async () => {
-    const data = await groupService.getGroupDetails(targetId, { forceRefresh: true });
-    if (data) {
-      setGroup(data);
-      setGroupName(data.name);
-      setGroupDescription(data.description || '');
-      setSelectedCover(
-        data.coverImageUrl ||
-          settingsService.getCachedGroupCoverImages()[0] ||
-          FALLBACK_GROUP_COVER_IMAGES[0]
-      );
-    }
-  }, [targetId]);
-
-  useEffect(() => {
-    let isMounted = true;
-    (async () => {
+  const loadSettingsData = useCallback(async () => {
+    setLoadError(null);
+    if (!group) setIsLoading(true);
+    try {
       const user = await authService.getCachedUser();
-      if (isMounted) setCurrentUser(user);
+      setCurrentUser(user);
 
-      // Load admin-configured group covers from site settings
       try {
         const dynamicCovers = await settingsService.getGroupCoverImages();
-        if (isMounted && dynamicCovers.length > 0) {
+        if (dynamicCovers.length > 0) {
           setCoverOptions(dynamicCovers);
         }
       } catch {
         // Fallback provided
       }
 
-      const data = await groupService.getGroupDetails(targetId);
-      if (isMounted && data) {
+      const data = await groupService.getGroupDetails(targetId, { forceRefresh: true });
+      if (data && !data.isPartialOfflineFallback) {
         setGroup(data);
         setGroupName(data.name);
         setGroupDescription(data.description || '');
@@ -119,32 +113,66 @@ export default function GroupSettingsScreen() {
             settingsService.getCachedGroupCoverImages()[0] ||
             FALLBACK_GROUP_COVER_IMAGES[0]
         );
-        setIsLoading(false);
+      } else if (!group) {
+        setLoadError('Could not load group settings. Check your connection and try again.');
       }
-    })();
-    return () => {
-      isMounted = false;
-    };
+    } catch (err: any) {
+      if (!group) {
+        setLoadError(err?.message || 'Could not load group settings.');
+      }
+    } finally {
+      setIsLoading(false);
+    }
   }, [targetId]);
+
+  const refreshGroup = useCallback(async () => {
+    try {
+      const data = await groupService.getGroupDetails(targetId, { forceRefresh: true });
+      if (data && !data.isPartialOfflineFallback) {
+        setGroup(data);
+        setGroupName(data.name);
+        setGroupDescription(data.description || '');
+        setSelectedCover(
+          data.coverImageUrl ||
+            settingsService.getCachedGroupCoverImages()[0] ||
+            FALLBACK_GROUP_COVER_IMAGES[0]
+        );
+      }
+    } catch {
+      // Keep current view state
+    }
+  }, [targetId]);
+
+  useEffect(() => {
+    loadSettingsData();
+  }, [loadSettingsData]);
+
+  const fetchRegisteredUsers = useCallback(() => {
+    setLoadingUsers(true);
+    setUsersLoadError(false);
+    groupService
+      .getAllRegisteredUsers({ throwOnError: true })
+      .then((users) => {
+        setAllUsers(users);
+      })
+      .catch(() => {
+        setUsersLoadError(true);
+      })
+      .finally(() => {
+        setLoadingUsers(false);
+      });
+  }, []);
 
   // Load registered users when Add Member sheet opens
   useEffect(() => {
     if (isAddMemberOpen && allUsers.length === 0) {
-      setLoadingUsers(true);
-      groupService
-        .getAllRegisteredUsers()
-        .then((users) => {
-          setAllUsers(users);
-        })
-        .finally(() => {
-          setLoadingUsers(false);
-        });
+      fetchRegisteredUsers();
     }
     if (!isAddMemberOpen) {
       setSearchTerm('');
       setSelectedNewMembers([]);
     }
-  }, [isAddMemberOpen, allUsers.length]);
+  }, [isAddMemberOpen, allUsers.length, fetchRegisteredUsers]);
 
   const isCreator = useMemo(() => {
     if (!currentUser || !group) return false;
@@ -159,6 +187,54 @@ export default function GroupSettingsScreen() {
     if (!group?.members) return true;
     return group.members.every((m) => Math.abs(m.netBalance || 0) < 0.01);
   }, [group?.members]);
+
+  const defaultCoverUri = coverOptions[0] || FALLBACK_GROUP_COVER_IMAGES[0];
+  const hasUnsavedChanges = useMemo(() => {
+    if (!group || !isCreator || isArchived) return false;
+    const savedCover = group.coverImageUrl || defaultCoverUri;
+    return (
+      groupName.trim() !== (group.name || '').trim() ||
+      groupDescription.trim() !== (group.description || '').trim() ||
+      selectedCover !== savedCover
+    );
+  }, [group, isCreator, isArchived, groupName, groupDescription, selectedCover, defaultCoverUri]);
+
+  const hasUnsavedRef = useRef(false);
+  hasUnsavedRef.current = hasUnsavedChanges;
+  const isBusyRef = useRef(false);
+  isBusyRef.current = isSaving || isArchiving || isDeleting || isLeaving;
+
+  const handleSettingsBack = useCallback(
+    (skipConfirm = false) => {
+      if (isBusyRef.current) return;
+      if (!skipConfirm && hasUnsavedRef.current) {
+        haptics.warning();
+        Alert.alert(
+          'Discard Changes?',
+          'You have unsaved edits to this group. Discard them?',
+          [
+            { text: 'Keep Editing', style: 'cancel' },
+            { text: 'Discard', style: 'destructive', onPress: () => handleBack() },
+          ]
+        );
+        return;
+      }
+      handleBack();
+    },
+    [handleBack]
+  );
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isBudgetModalOpen || isAddMemberOpen) return false;
+      if (hasUnsavedRef.current && !isBusyRef.current) {
+        handleSettingsBack();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [handleSettingsBack, isBudgetModalOpen, isAddMemberOpen]);
 
   const existingMemberIds = useMemo(() => {
     return new Set(group?.members.map((m) => m.id) || []);
@@ -193,7 +269,8 @@ export default function GroupSettingsScreen() {
   };
 
   const handleAddMembersSubmit = async () => {
-    if (selectedNewMembers.length === 0) return;
+    if (selectedNewMembers.length === 0 || isSubmittingMembers) return;
+    if (!requireOnline('add members to this group')) return;
     setIsSubmittingMembers(true);
     haptics.confirm();
     try {
@@ -213,8 +290,16 @@ export default function GroupSettingsScreen() {
   };
 
   const handleSave = async () => {
-    if (!groupName.trim() || isSaving || isArchived) return;
-    if (groupName.trim().length < 3) {
+    if (isSaving || isArchived) return;
+    if (!requireOnline('update group settings')) return;
+    const trimmedName = groupName.trim();
+    if (!trimmedName) {
+      haptics.warning();
+      Alert.alert('Group Name Required', 'Please enter a group name (at least 3 characters).');
+      return;
+    }
+    if (trimmedName.length < 3) {
+      haptics.warning();
       Alert.alert('Invalid Name', 'Group name must be at least 3 characters.');
       return;
     }
@@ -222,12 +307,14 @@ export default function GroupSettingsScreen() {
     haptics.confirm();
     try {
       await groupService.updateGroup(targetId, {
-        name: groupName.trim(),
+        name: trimmedName,
         description: groupDescription.trim(),
         coverImageUrl: selectedCover,
       });
       haptics.saveSuccess();
       await refreshGroup();
+      hasUnsavedRef.current = false;
+      isBusyRef.current = false;
       handleBack();
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to save changes.');
@@ -237,6 +324,7 @@ export default function GroupSettingsScreen() {
   };
 
   const handleRemoveMember = (member: GroupMember) => {
+    if (!requireOnline('remove group members')) return;
     if (member.isCreator || member.id === group?.createdById) {
       Alert.alert('Cannot Remove', 'The group creator cannot be removed from the group.');
       return;
@@ -244,7 +332,7 @@ export default function GroupSettingsScreen() {
     if (Math.abs(member.netBalance || 0) >= 0.01) {
       Alert.alert(
         'Cannot Remove Member',
-        `All debts must be settled before removing ${member.name}. Member has an unsettled balance of ${currencySymbol}${Math.abs(member.netBalance).toLocaleString('en-IN')}.`
+        `All debts must be settled before removing ${member.name}. Member has an unsettled balance of ${formatCurrency(Math.abs(member.netBalance))}.`
       );
       return;
     }
@@ -272,21 +360,66 @@ export default function GroupSettingsScreen() {
     );
   };
 
+  const handleLeaveGroup = () => {
+    if (!currentUser?.id || isLeaving || isArchived || isCreator) return;
+    if (!requireOnline('leave this group')) return;
+
+    const myMember = group?.members.find((m) => m.id === currentUser.id);
+    const myBalance = Math.abs(myMember?.netBalance || 0);
+    if (myBalance >= 0.01) {
+      haptics.warning();
+      Alert.alert(
+        'Cannot Leave Group',
+        `All of your balances must be settled before you can leave. Current balance: ${formatCurrency(myBalance)}.`
+      );
+      return;
+    }
+
+    haptics.warning();
+    Alert.alert(
+      'Leave Group',
+      `Are you sure you want to leave "${groupName || group?.name || 'this group'}"? You will lose access unless a member adds you again.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Leave Group',
+          style: 'destructive',
+          onPress: async () => {
+            setIsLeaving(true);
+            try {
+              await groupService.leaveGroup(targetId, currentUser.id);
+              haptics.saveSuccess();
+              router.replace('/(tabs)/groups');
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Failed to leave group.');
+            } finally {
+              setIsLeaving(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleArchive = () => {
+    if (isArchiving) return;
+    if (!isCreator) {
+      haptics.warning();
+      Alert.alert(
+        'Action Not Allowed',
+        'Only the group creator can archive this group.'
+      );
+      return;
+    }
     if (!isSettled) {
+      haptics.warning();
       Alert.alert(
         'Cannot Archive Group',
         'All debts must be settled before you can archive the group.'
       );
       return;
     }
-    if (!isCreator) {
-      Alert.alert(
-        'Action Not Allowed',
-        `Only the group creator can archive this group.`
-      );
-      return;
-    }
+    if (!requireOnline('archive this group')) return;
 
     Alert.alert(
       'Archive Group',
@@ -314,10 +447,13 @@ export default function GroupSettingsScreen() {
   };
 
   const handleRestore = () => {
+    if (isArchiving) return;
     if (!isCreator) {
+      haptics.warning();
       Alert.alert('Action Not Allowed', 'Only the group creator can restore this group.');
       return;
     }
+    if (!requireOnline('restore this group')) return;
 
     Alert.alert(
       'Restore Group',
@@ -345,10 +481,12 @@ export default function GroupSettingsScreen() {
   };
 
   const handleDelete = () => {
+    if (isDeleting) return;
     if (!isCreator) {
       Alert.alert('Action Not Allowed', 'Only the group creator can permanently delete this group.');
       return;
     }
+    if (!requireOnline('delete this group')) return;
 
     Alert.alert(
       'Delete Group Permanently',
@@ -385,12 +523,49 @@ export default function GroupSettingsScreen() {
     );
   }
 
+  if (!group && loadError) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={['top']}>
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => handleSettingsBack(true)}
+            style={styles.iconButton}
+            accessibilityLabel="Back"
+            accessibilityRole="button"
+          >
+            <ArrowLeft size={20} color={THEME.colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Group Settings
+          </Text>
+          <View style={{ width: 32 }} />
+        </View>
+        <View style={styles.loadingContainer}>
+          <AlertCircle size={32} color={THEME.colors.critical} />
+          <Text style={styles.loadErrorText}>{loadError}</Text>
+          <TouchableOpacity
+            style={[styles.retryBtn, { backgroundColor: currentAccent.primary }]}
+            onPress={() => {
+              haptics.tap();
+              loadSettingsData();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading group settings"
+          >
+            <RotateCcw size={15} color={THEME.colors.primaryForeground} />
+            <Text style={styles.retryBtnText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
-          onPress={handleBack}
+          onPress={() => handleSettingsBack()}
           style={styles.iconButton}
           accessibilityLabel="Back"
           accessibilityRole="button"
@@ -400,23 +575,27 @@ export default function GroupSettingsScreen() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           Group Settings
         </Text>
-        <TouchableOpacity
-          onPress={handleSave}
-          disabled={isSaving || isArchived || !isCreator}
-          style={[
-            styles.saveButton,
-            { backgroundColor: currentAccent.primary },
-            (isSaving || isArchived || !isCreator) && { opacity: 0.5 },
-          ]}
-          accessibilityLabel="Save Changes"
-          accessibilityRole="button"
-        >
-          {isSaving ? (
-            <QuantumSpinner size={18} color={THEME.colors.primaryForeground} />
-          ) : (
-            <Check size={18} color={THEME.colors.primaryForeground} />
-          )}
-        </TouchableOpacity>
+        {isCreator && !isArchived ? (
+          <TouchableOpacity
+            onPress={handleSave}
+            disabled={isSaving}
+            style={[
+              styles.saveButton,
+              { backgroundColor: currentAccent.primary },
+              isSaving && { opacity: 0.5 },
+            ]}
+            accessibilityLabel="Save Changes"
+            accessibilityRole="button"
+          >
+            {isSaving ? (
+              <QuantumSpinner size={18} color={THEME.colors.primaryForeground} />
+            ) : (
+              <Check size={18} color={THEME.colors.primaryForeground} />
+            )}
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 42 }} />
+        )}
       </View>
 
       <KeyboardAvoidingView
@@ -545,7 +724,7 @@ export default function GroupSettingsScreen() {
                 {group?.budget?.enabled && (
                   <View style={[styles.budgetPill, { backgroundColor: currentAccent.primaryMuted, borderColor: currentAccent.borderFocus }]}>
                     <Text style={[styles.budgetPillText, { color: currentAccent.primary }]}>
-                      {currencySymbol}{Number(group.budget.monthlyLimit).toLocaleString('en-IN')}/mo
+                      {formatCurrency(Number(group.budget.monthlyLimit), { decimals: 0 })}/mo
                     </Text>
                   </View>
                 )}
@@ -554,19 +733,22 @@ export default function GroupSettingsScreen() {
 
             <Text style={styles.bodyDescription}>
               {group?.budget?.enabled
-                ? `Budget tracking is active with a monthly target of ${currencySymbol}${Number(
-                    group.budget.monthlyLimit
-                  ).toLocaleString('en-IN')}.`
+                ? `Budget tracking is active with a monthly target of ${formatCurrency(
+                    Number(group.budget.monthlyLimit),
+                    { decimals: 0 }
+                  )}.`
                 : 'No budget target is currently active for this group.'}
             </Text>
 
             <TouchableOpacity
-              style={styles.outlineBtn}
+              style={[styles.outlineBtn, isArchived && { opacity: 0.5 }]}
               onPress={() => {
+                if (isArchived) return;
+                if (!requireOnline('configure group budgets')) return;
                 haptics.tap();
                 setIsBudgetModalOpen(true);
               }}
-              disabled={!isCreator || isArchived}
+              disabled={isArchived}
             >
               <Sliders size={15} color={currentAccent.primary} />
               <Text style={[styles.outlineBtnText, { color: currentAccent.primary }]}>
@@ -652,9 +834,9 @@ export default function GroupSettingsScreen() {
                         ]}
                       >
                         {m.netBalance > 0.01
-                          ? `+${currencySymbol}${m.netBalance.toLocaleString('en-IN')}`
+                          ? `+${formatCurrency(m.netBalance)}`
                           : m.netBalance < -0.01
-                          ? `-${currencySymbol}${Math.abs(m.netBalance).toLocaleString('en-IN')}`
+                          ? `-${formatCurrency(Math.abs(m.netBalance))}`
                           : 'Settled'}
                       </Text>
                     </View>
@@ -701,9 +883,14 @@ export default function GroupSettingsScreen() {
 
               {isArchived ? (
                 <TouchableOpacity
-                  style={[styles.outlineBtn, styles.restoreBtn, { borderColor: currentAccent.primary }]}
+                  style={[
+                    styles.outlineBtn,
+                    styles.restoreBtn,
+                    { borderColor: currentAccent.primary },
+                    (!isCreator || isArchiving) && { opacity: 0.5 },
+                  ]}
                   onPress={handleRestore}
-                  disabled={!isCreator || isArchiving}
+                  disabled={isArchiving}
                 >
                   <RotateCcw size={15} color={currentAccent.primary} />
                   <Text style={[styles.restoreBtnText, { color: currentAccent.primary }]}>Restore Group</Text>
@@ -715,13 +902,42 @@ export default function GroupSettingsScreen() {
                     (!isSettled || !isCreator || isArchiving) && { opacity: 0.5 },
                   ]}
                   onPress={handleArchive}
-                  disabled={!isSettled || !isCreator || isArchiving}
+                  disabled={isArchiving}
                 >
                   <Archive size={15} color={THEME.colors.negative} />
                   <Text style={styles.dangerBtnText}>Archive Group</Text>
                 </TouchableOpacity>
               )}
             </View>
+
+            {/* Leave Group for Non-Creators */}
+            {!isCreator && !isArchived && currentUser && (
+              <View style={[styles.dangerActionBlock, styles.dangerBorder]}>
+                <View style={styles.dangerActionInfo}>
+                  <Text style={styles.dangerActionTitle}>Leave Group</Text>
+                  <Text style={styles.dangerActionDesc}>
+                    Leave this group once all of your balances are settled.
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.dangerBtn, isLeaving && { opacity: 0.6 }]}
+                  onPress={handleLeaveGroup}
+                  disabled={isLeaving}
+                  accessibilityRole="button"
+                  accessibilityLabel="Leave group"
+                >
+                  {isLeaving ? (
+                    <QuantumSpinner size={15} color={THEME.colors.negative} />
+                  ) : (
+                    <>
+                      <LogOut size={15} color={THEME.colors.negative} />
+                      <Text style={styles.dangerBtnText}>Leave Group</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
 
             {/* Permanent Deletion */}
             {isCreator && (
@@ -852,13 +1068,28 @@ export default function GroupSettingsScreen() {
               </TouchableOpacity>
             ))}
 
-            {searchTerm.trim().length > 0 && memberSearchResults.length === 0 && !loadingUsers && (
+            {usersLoadError && allUsers.length === 0 && !loadingUsers ? (
+              <TouchableOpacity
+                style={styles.noResultsBox}
+                onPress={fetchRegisteredUsers}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading users"
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                  <RotateCcw size={13} color={currentAccent.primary} />
+                  <Text style={[styles.noResultsText, { color: currentAccent.primary, fontWeight: '600' }]}>
+                    Could not load users · Tap to retry
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ) : searchTerm.trim().length > 0 && memberSearchResults.length === 0 && !loadingUsers ? (
               <View style={styles.noResultsBox}>
                 <Text style={styles.noResultsText}>
                   No users found matching "{searchTerm}"
                 </Text>
               </View>
-            )}
+            ) : null}
           </ScrollView>
 
           {/* Submit Button */}
@@ -897,6 +1128,28 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 12,
+    paddingHorizontal: 32,
+  },
+  loadErrorText: {
+    fontSize: 14,
+    color: THEME.colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  retryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: THEME.radius.md,
+    marginTop: 4,
+  },
+  retryBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: THEME.colors.primaryForeground,
   },
   header: {
     flexDirection: 'row',

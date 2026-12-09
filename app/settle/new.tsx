@@ -99,7 +99,7 @@ export default function SettleUpModal() {
   const { requireOnline } = useNetwork();
   const { user } = useAuth();
   const { currentAccent } = useAppTheme();
-  const { currencySymbol } = useCurrency();
+  const { currencySymbol, formatCurrency } = useCurrency();
   const currentUserId = user?.id || '';
   const currentUserName = user?.name || 'You';
 
@@ -141,8 +141,11 @@ export default function SettleUpModal() {
   const [amount, setAmount] = useState(() => (params.amount ? sanitizeSettlementAmountInput(params.amount) : ''));
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // 4. Pay via UPI Selection (By default UNSELECTED)
+  // 4. Pay via UPI Selection (By default UNSELECTED) & Original Edit Method
   const [payViaUpi, setPayViaUpi] = useState(false);
+  const originalMethodRef = useRef<'upi' | 'cash' | 'bank_transfer'>('cash');
+  const amountTouchedRef = useRef(Boolean(params.amount));
+  const isSubmittingRef = useRef(false);
 
   // 5. Date & Notes State (Parity with Expense & Web)
   const [settlementDate, setSettlementDate] = useState<Date>(() => {
@@ -158,10 +161,13 @@ export default function SettleUpModal() {
 
   // 6. Edit Mode State & Change Detection Snapshot
   const [isLoadingExisting, setIsLoadingExisting] = useState<boolean>(isEditMode);
+  const [editLoadError, setEditLoadError] = useState<string | null>(null);
   const [initialSnapshot, setInitialSnapshot] = useState<{
     amount: string;
     payerId: string;
+    payerName?: string;
     receiverId: string;
+    receiverName?: string;
     date: string;
     notes: string;
     payViaUpi: boolean;
@@ -169,42 +175,48 @@ export default function SettleUpModal() {
 
   // Load group members & party records for a specific group
   const loadGroupMembersAndParties = useCallback(
-    async (gId: string) => {
+    async (gId: string, options?: { resetParties?: boolean }) => {
+      const applyMembers = (groupMembers?: GroupMember[]) => {
+        if (!groupMembers || groupMembers.length === 0) return;
+        setMembers(groupMembers);
+
+        if (options?.resetParties) {
+          const defaultPayer =
+            groupMembers.find((m) => m.id === currentUserId)?.id || groupMembers[0]?.id || '';
+          const defaultReceiver =
+            groupMembers.find((m) => m.id !== defaultPayer)?.id || '';
+          setPayerId(defaultPayer);
+          setReceiverId(defaultReceiver);
+          return;
+        }
+
+        let resolvedPayer = '';
+        setPayerId((prev) => {
+          resolvedPayer =
+            prev && groupMembers.some((m) => m.id === prev)
+              ? prev
+              : groupMembers.find((m) => m.id === currentUserId)?.id || groupMembers[0]?.id || '';
+          return resolvedPayer;
+        });
+        setReceiverId((prev) => {
+          if (prev && prev !== resolvedPayer && groupMembers.some((m) => m.id === prev)) {
+            return prev;
+          }
+          return groupMembers.find((m) => m.id !== resolvedPayer)?.id || '';
+        });
+      };
+
       try {
         const inMem = groupService.getInMemoryGroupDetail(gId);
         if (inMem) {
           setGroup(inMem);
-          if (inMem.members && inMem.members.length > 0) {
-            setMembers(inMem.members);
-            setPayerId((prev) =>
-              prev && inMem.members?.some((m) => m.id === prev)
-                ? prev
-                : inMem.members?.find((m) => m.id === currentUserId)?.id || inMem.members?.[0]?.id || ''
-            );
-            setReceiverId((prev) =>
-              prev && inMem.members?.some((m) => m.id === prev)
-                ? prev
-                : inMem.members?.find((m) => m.id !== currentUserId)?.id || inMem.members?.[1]?.id || ''
-            );
-          }
+          applyMembers(inMem.members);
         }
 
         const fresh = await groupService.getGroupDetails(gId);
         if (fresh) {
           setGroup(fresh);
-          if (fresh.members && fresh.members.length > 0) {
-            setMembers(fresh.members);
-            setPayerId((prev) =>
-              prev && fresh.members?.some((m) => m.id === prev)
-                ? prev
-                : fresh.members?.find((m) => m.id === currentUserId)?.id || fresh.members?.[0]?.id || ''
-            );
-            setReceiverId((prev) =>
-              prev && fresh.members?.some((m) => m.id === prev)
-                ? prev
-                : fresh.members?.find((m) => m.id !== currentUserId)?.id || fresh.members?.[1]?.id || ''
-            );
-          }
+          applyMembers(fresh.members);
         }
       } catch {
         // Handled gracefully
@@ -213,74 +225,78 @@ export default function SettleUpModal() {
     [currentUserId]
   );
 
+  const loadExistingSettlement = useCallback(async () => {
+    if (!isEditMode || !settlementId) return;
+    try {
+      setIsLoadingExisting(true);
+      setEditLoadError(null);
+      let detail = settlementService.getInMemorySettlementDetails(settlementId);
+      if (!detail) {
+        detail = await settlementService.getCachedSettlementDetails(settlementId);
+      }
+      if (!detail) {
+        detail = await settlementService.getSettlementDetails(settlementId, params.groupId, {
+          forceRefresh: true,
+        });
+      }
+
+      if (!detail) {
+        setEditLoadError('Could not load settlement details. Check your connection and try again.');
+        return;
+      }
+
+      const amtStr = detail.amount ? sanitizeSettlementAmountInput(String(detail.amount)) : '';
+      setAmount(amtStr);
+      amountTouchedRef.current = true;
+      if (detail.groupId) {
+        setSelectedGroupId(detail.groupId);
+        await loadGroupMembersAndParties(detail.groupId);
+      }
+      if (detail.payer?.id) setPayerId(detail.payer.id);
+      if (detail.payee?.id) setReceiverId(detail.payee.id);
+
+      let parsedDate = new Date();
+      if (detail.rawDate || detail.date) {
+        const parsed = new Date(detail.rawDate || detail.date);
+        if (!isNaN(parsed.getTime())) {
+          parsedDate = parsed;
+          setSettlementDate(parsed);
+        }
+      }
+      if (detail.notes) {
+        setNotes(detail.notes);
+        setShowNotesInput(true);
+      }
+      const rawMethod = (detail.method || 'cash').toLowerCase();
+      const resolvedMethod: 'upi' | 'cash' | 'bank_transfer' =
+        rawMethod === 'upi' ? 'upi' : rawMethod === 'bank_transfer' ? 'bank_transfer' : 'cash';
+      originalMethodRef.current = resolvedMethod;
+      const isUpi = resolvedMethod === 'upi';
+      setPayViaUpi(isUpi);
+
+      setInitialSnapshot({
+        amount: amtStr,
+        payerId: detail.payer?.id || '',
+        payerName: detail.payer?.name,
+        receiverId: detail.payee?.id || '',
+        receiverName: detail.payee?.name,
+        date: parsedDate.toDateString(),
+        notes: detail.notes || '',
+        payViaUpi: isUpi,
+      });
+    } catch {
+      setEditLoadError('Failed to load settlement details. Please try again.');
+    } finally {
+      setIsLoadingExisting(false);
+      setIsLoadingGroup(false);
+    }
+  }, [isEditMode, settlementId, params.groupId, loadGroupMembersAndParties]);
+
   // Edit Mode: fetch existing settlement details and prefill
   useEffect(() => {
     if (!isEditMode || !settlementId) return;
-    let active = true;
-
-    const fetchExisting = async () => {
-      try {
-        setIsLoadingExisting(true);
-        let detail = settlementService.getInMemorySettlementDetails(settlementId);
-        if (!detail) {
-          detail = await settlementService.getCachedSettlementDetails(settlementId);
-        }
-        if (!detail) {
-          detail = await settlementService.getSettlementDetails(settlementId, params.groupId);
-        }
-
-        if (detail && active) {
-          const amtStr = detail.amount ? sanitizeSettlementAmountInput(String(detail.amount)) : '';
-          setAmount(amtStr);
-          if (detail.groupId) {
-            setSelectedGroupId(detail.groupId);
-            await loadGroupMembersAndParties(detail.groupId);
-          }
-          if (detail.payer?.id) setPayerId(detail.payer.id);
-          if (detail.payee?.id) setReceiverId(detail.payee.id);
-
-          let parsedDate = new Date();
-          if (detail.rawDate || detail.date) {
-            const parsed = new Date(detail.rawDate || detail.date);
-            if (!isNaN(parsed.getTime())) {
-              parsedDate = parsed;
-              setSettlementDate(parsed);
-            }
-          }
-          if (detail.notes) {
-            setNotes(detail.notes);
-            setShowNotesInput(true);
-          }
-          const isUpi = (detail.method || '').toLowerCase() === 'upi';
-          setPayViaUpi(isUpi);
-
-          setInitialSnapshot({
-            amount: amtStr,
-            payerId: detail.payer?.id || '',
-            receiverId: detail.payee?.id || '',
-            date: parsedDate.toDateString(),
-            notes: detail.notes || '',
-            payViaUpi: isUpi,
-          });
-          if (active) setIsLoadingExisting(false);
-          if (active) setIsLoadingGroup(false);
-        }
-      } catch {
-        // Handled gracefully
-      } finally {
-        if (active) {
-          setIsLoadingExisting(false);
-          setIsLoadingGroup(false);
-        }
-      }
-    };
-
-    fetchExisting();
-
-    return () => {
-      active = false;
-    };
-  }, [isEditMode, settlementId, params.groupId, loadGroupMembersAndParties]);
+    loadExistingSettlement();
+  }, [isEditMode, settlementId, loadExistingSettlement]);
 
   // Initialization: load all groups, check shared default group, and load active group
   useEffect(() => {
@@ -341,6 +357,11 @@ export default function SettleUpModal() {
     haptics.tap();
     setSelectedGroupId(gId);
     setShowGroupModal(false);
+    setPayViaUpi(false);
+    if (!isEditMode && !params.amount) {
+      setAmount('');
+      amountTouchedRef.current = false;
+    }
 
     if (isDefaultGroupChecked) {
       await groupService.setDefaultGroupId(gId);
@@ -348,7 +369,7 @@ export default function SettleUpModal() {
     }
 
     setIsLoadingGroup(true);
-    await loadGroupMembersAndParties(gId);
+    await loadGroupMembersAndParties(gId, { resetParties: true });
     setIsLoadingGroup(false);
   };
 
@@ -368,11 +389,14 @@ export default function SettleUpModal() {
     }
     return {
       id: payerId,
-      name: params.debtorName || 'Member',
+      name:
+        (initialSnapshot?.payerId === payerId ? initialSnapshot.payerName : undefined) ||
+        params.debtorName ||
+        'Member',
       avatarUrl: undefined,
       netBalance: 0,
     };
-  }, [members, payerId, currentUserId, currentUserName, user?.avatarUrl, user?.upiId, params.debtorName]);
+  }, [members, payerId, currentUserId, currentUserName, user?.avatarUrl, user?.upiId, params.debtorName, initialSnapshot]);
 
   const receiverMember = useMemo(() => {
     if (!receiverId) return null;
@@ -389,12 +413,15 @@ export default function SettleUpModal() {
     }
     return {
       id: receiverId,
-      name: params.creditorName || 'Member',
+      name:
+        (initialSnapshot?.receiverId === receiverId ? initialSnapshot.receiverName : undefined) ||
+        params.creditorName ||
+        'Member',
       avatarUrl: undefined,
       upiId: params.upiId,
       netBalance: 0,
     };
-  }, [members, receiverId, currentUserId, currentUserName, user?.avatarUrl, user?.upiId, params.creditorName, params.upiId]);
+  }, [members, receiverId, currentUserId, currentUserName, user?.avatarUrl, user?.upiId, params.creditorName, params.upiId, initialSnapshot]);
 
   const isPayerViewer = Boolean(payerMember && payerMember.id === currentUserId);
   const isReceiverViewer = Boolean(receiverMember && receiverMember.id === currentUserId);
@@ -427,10 +454,15 @@ export default function SettleUpModal() {
   const isValidAmount = numAmount > 0;
   const isValidParties = Boolean(payerId && receiverId && payerId !== receiverId);
   const isValidSubmit = isValidAmount && isValidParties;
-  const formattedAmount = numAmount.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  const formattedAmount = formatCurrency(numAmount, { decimals: 2 }).replace(currencySymbol, '');
+
+  const suggestedDebt = useMemo(() => {
+    if (!group?.simplifiedDebts || !payerId || !receiverId) return 0;
+    const match = group.simplifiedDebts.find(
+      (d) => d.fromUserId === payerId && d.toUserId === receiverId
+    );
+    return match ? Math.round(Number(match.amount || 0) * 100) / 100 : 0;
+  }, [group?.simplifiedDebts, payerId, receiverId]);
 
   const dateDisplayLabel = useMemo(() => {
     const today = new Date();
@@ -457,14 +489,15 @@ export default function SettleUpModal() {
   const hasChanges = useMemo(() => {
     if (!isEditMode) return true;
     if (!initialSnapshot) return false;
-    if (amount.trim() !== initialSnapshot.amount.trim()) return true;
+    const initAmt = Math.round((parseFloat(initialSnapshot.amount) || 0) * 100);
+    const curAmt = Math.round(numAmount * 100);
+    if (curAmt !== initAmt) return true;
     if (payerId !== initialSnapshot.payerId) return true;
     if (receiverId !== initialSnapshot.receiverId) return true;
     if (settlementDate.toDateString() !== initialSnapshot.date) return true;
     if (notes.trim() !== initialSnapshot.notes.trim()) return true;
-    if (payViaUpi !== initialSnapshot.payViaUpi) return true;
     return false;
-  }, [isEditMode, initialSnapshot, amount, payerId, receiverId, settlementDate, notes, payViaUpi]);
+  }, [isEditMode, initialSnapshot, numAmount, payerId, receiverId, settlementDate, notes]);
 
   // Double-arrow swap handler
   const handleSwapParties = () => {
@@ -473,6 +506,7 @@ export default function SettleUpModal() {
     const prevReceiver = receiverId;
     setPayerId(prevReceiver);
     setReceiverId(prevPayer);
+    setPayViaUpi(false);
   };
 
   // Select member handler:
@@ -490,6 +524,7 @@ export default function SettleUpModal() {
         setPayerId(''); // Deselect payer if same member selected as receiver
       }
     }
+    setPayViaUpi(false);
     setActivePicker(null);
   };
 
@@ -526,6 +561,7 @@ export default function SettleUpModal() {
       pathname: '/settle/qr',
       params: {
         groupId: selectedGroupId || group?.id || '',
+        groupName: group?.name || '',
         payerId: payerMember?.id || '',
         payerName: payerDisplayName,
         payeeId: receiverMember?.id || '',
@@ -571,11 +607,15 @@ export default function SettleUpModal() {
   // Record settlement callback (Enforces exact value matching with zero float drift)
   const performRecordSettlement = useCallback(
     async (amt: number, method: 'upi' | 'cash') => {
+      if (isSubmittingRef.current) return;
+      if (!requireOnline('record settlements')) return;
+      isSubmittingRef.current = true;
       setIsSubmitting(true);
       const exactAmt = Math.round(amt * 100) / 100;
       try {
         const res = await settlementService.recordSettlement({
           groupId: targetGId,
+          groupName: group?.name,
           payerId: effectivePayerId,
           payerName: payerDisplayName,
           payeeId: effectiveReceiverId,
@@ -589,7 +629,7 @@ export default function SettleUpModal() {
         if (res.success) {
           haptics.settleSuccess();
           if (targetGId) {
-            groupService.getGroupDetails(targetGId).catch(() => {});
+            groupService.getGroupDetails(targetGId, { forceRefresh: true }).catch(() => {});
           }
           router.back();
         } else {
@@ -600,23 +640,45 @@ export default function SettleUpModal() {
         haptics.error();
         Alert.alert('Error', err?.message || 'An unexpected error occurred.');
       } finally {
+        isSubmittingRef.current = false;
         setIsSubmitting(false);
       }
     },
-    [targetGId, effectivePayerId, payerDisplayName, effectiveReceiverId, receiverDisplayName, notes, settlementDate, router]
+    [
+      targetGId,
+      group?.name,
+      effectivePayerId,
+      payerDisplayName,
+      effectiveReceiverId,
+      receiverDisplayName,
+      notes,
+      settlementDate,
+      router,
+      requireOnline,
+    ]
   );
 
   // AppState Return Detection for Automated UPI Post-Confirmation
   const isWaitingUpiReturn = useRef(false);
+  const wentToBackground = useRef(false);
+  const prevAppState = useRef<AppStateStatus>((AppState.currentState || 'active') as AppStateStatus);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
-      if (nextAppState === 'active' && isWaitingUpiReturn.current) {
+      if (isWaitingUpiReturn.current && nextAppState !== 'active') {
+        wentToBackground.current = true;
+      }
+      if (
+        nextAppState === 'active' &&
+        isWaitingUpiReturn.current &&
+        (wentToBackground.current || prevAppState.current !== 'active')
+      ) {
         isWaitingUpiReturn.current = false;
+        wentToBackground.current = false;
         haptics.warning();
         Alert.alert(
           'Confirm Payment',
-          `Did your UPI payment of ${currencySymbol}${numAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} to ${receiverDisplayName} complete successfully?`,
+          `Did your UPI payment of ${formatCurrency(numAmount, { decimals: 2 })} to ${receiverDisplayName} complete successfully?`,
           [
             {
               text: 'No, Cancel',
@@ -629,15 +691,22 @@ export default function SettleUpModal() {
           ]
         );
       }
+      prevAppState.current = nextAppState;
     });
 
     return () => {
       subscription.remove();
     };
-  }, [numAmount, receiverDisplayName, performRecordSettlement, currencySymbol]);
+  }, [numAmount, receiverDisplayName, performRecordSettlement, formatCurrency]);
 
   const handleSubmit = async () => {
+    if (isSubmittingRef.current) return;
     if (!requireOnline(isEditMode ? 'edit this settlement' : 'record settlements')) return;
+    if (group?.archived || group?.archivedAt) {
+      haptics.warning();
+      Alert.alert('Archived Group', 'Settlements cannot be added or modified in an archived group.');
+      return;
+    }
     if (!isValidAmount) {
       haptics.error();
       Alert.alert('Invalid Amount', 'Please enter a settlement amount greater than 0.');
@@ -650,6 +719,7 @@ export default function SettleUpModal() {
     }
 
     if (isEditMode && settlementId) {
+      isSubmittingRef.current = true;
       setIsSubmitting(true);
       try {
         const res = await settlementService.updateSettlement(settlementId, {
@@ -657,8 +727,8 @@ export default function SettleUpModal() {
           amount: numAmount,
           paidById: effectivePayerId,
           paidToId: effectiveReceiverId,
-          method: effectivePayViaUpi ? 'upi' : 'cash',
-          notes: notes.trim() || undefined,
+          method: originalMethodRef.current,
+          notes: notes.trim(),
           date: settlementDate.toISOString(),
         });
         if (res.success) {
@@ -672,6 +742,7 @@ export default function SettleUpModal() {
         haptics.error();
         Alert.alert('Error', err?.message || 'An unexpected error occurred.');
       } finally {
+        isSubmittingRef.current = false;
         setIsSubmitting(false);
       }
       return;
@@ -680,6 +751,7 @@ export default function SettleUpModal() {
     if (effectivePayViaUpi && receiverUpiId) {
       haptics.confirm();
       isWaitingUpiReturn.current = true;
+      wentToBackground.current = false;
       const launched = await launchUpiPayment({
         upiId: receiverUpiId,
         payeeName: receiverDisplayName,
@@ -736,6 +808,38 @@ export default function SettleUpModal() {
         <View style={styles.loadingContainer}>
           <QuantumSpinner size={32} color={currentAccent.primary} />
           <Text style={styles.loadingText}>Loading settlement details...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (isEditMode && editLoadError) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => {
+              haptics.tap();
+              router.back();
+            }}
+            style={styles.closeBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
+            <X size={20} color={THEME.colors.textSecondary} />
+          </TouchableOpacity>
+          <View style={styles.headerTitleWrap}>
+            <Text style={styles.headerTitle}>Edit Settlement</Text>
+          </View>
+          <View style={{ width: 36, height: 36 }} />
+        </View>
+        <View style={styles.loadingContainer}>
+          <Text style={styles.loadingText}>{editLoadError}</Text>
+          <PrimaryActionButton
+            title="Retry"
+            onPress={loadExistingSettlement}
+            style={{ minWidth: 140 }}
+          />
         </View>
       </SafeAreaView>
     );
@@ -935,6 +1039,7 @@ export default function SettleUpModal() {
                     style={styles.amountUnderlineInput}
                     value={amount}
                     onChangeText={(val) => {
+                      amountTouchedRef.current = true;
                       const sanitized = sanitizeSettlementAmountInput(val);
                       setAmount(sanitized);
                     }}
@@ -951,6 +1056,43 @@ export default function SettleUpModal() {
                     accessibilityLabel="Settlement amount"
                   />
                 </View>
+
+                {!isEditMode && suggestedDebt > 0 && (
+                  <View style={styles.debtHintRow}>
+                    {Math.abs(numAmount - suggestedDebt) > 0.01 ? (
+                      <TouchableOpacity
+                        style={styles.debtHintPill}
+                        onPress={() => {
+                          haptics.tap();
+                          amountTouchedRef.current = true;
+                          setAmount(suggestedDebt.toFixed(2));
+                        }}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Fill owed balance ${formatCurrency(suggestedDebt, { decimals: 2 })}`}
+                      >
+                        <Text style={[styles.debtHintText, { color: currentAccent.primary }]}>
+                          Owed: {formatCurrency(suggestedDebt, { decimals: 2 })} · Tap to fill
+                        </Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.debtExactText}>
+                        Settles full balance owed ({formatCurrency(suggestedDebt, { decimals: 2 })})
+                      </Text>
+                    )}
+
+                    {numAmount > 0 && numAmount < suggestedDebt - 0.01 && (
+                      <Text style={styles.debtSubText}>
+                        {formatCurrency(suggestedDebt - numAmount, { decimals: 2 })} remaining after payment
+                      </Text>
+                    )}
+                    {numAmount > suggestedDebt + 0.01 && (
+                      <Text style={styles.debtWarnText}>
+                        Exceeds owed balance by {formatCurrency(numAmount - suggestedDebt, { decimals: 2 })}
+                      </Text>
+                    )}
+                  </View>
+                )}
               </View>
 
               {/* ── 3. Date & Notes Accessory Pills Row + Expandable Note Input ── */}
@@ -1055,68 +1197,70 @@ export default function SettleUpModal() {
             </View>
           )}
 
-          {/* UPI App Checkbox Row */}
-          <TouchableOpacity
-            style={[
-              styles.upiCheckboxRow,
-              isUpiLocked && styles.upiCheckboxRowDisabled,
-              effectivePayViaUpi && styles.upiCheckboxRowActive,
-            ]}
-            onPress={handleToggleUpi}
-            activeOpacity={0.75}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: effectivePayViaUpi, disabled: isUpiLocked }}
-          >
-            <View style={styles.upiCheckLeft}>
-              <View
-                style={[
-                  styles.checkboxBox,
-                  effectivePayViaUpi && styles.checkboxBoxChecked,
-                  isUpiLocked && styles.checkboxBoxLocked,
-                ]}
-              >
-                {effectivePayViaUpi && (
-                  <Check size={11} color={THEME.colors.primaryForeground} strokeWidth={3} />
-                )}
-              </View>
-
-              <View style={styles.upiTextCol}>
-                <View style={styles.upiTitleRow}>
-                  <Text style={[styles.upiTitleText, isUpiLocked && styles.upiTitleTextDisabled]}>
-                    Pay via UPI App
-                  </Text>
-                  {isReceiverViewer ? (
-                    <View style={styles.vpaNoticeBadge}>
-                      <Text style={styles.vpaNoticeText}>You are recipient</Text>
-                    </View>
-                  ) : !receiverId ? (
-                    <View style={styles.vpaNoticeBadge}>
-                      <Text style={styles.vpaNoticeText}>No recipient</Text>
-                    </View>
-                  ) : hasUpiId ? (
-                    <View style={styles.vpaBadge}>
-                      <Text style={styles.vpaBadgeText} numberOfLines={1}>
-                        {receiverUpiId}
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.vpaMissingBadge}>
-                      <Text style={styles.vpaMissingText}>VPA Missing</Text>
-                    </View>
+          {/* UPI App Checkbox Row (Creation mode only; Edit mode preserves original method) */}
+          {!isEditMode ? (
+            <TouchableOpacity
+              style={[
+                styles.upiCheckboxRow,
+                isUpiLocked && styles.upiCheckboxRowDisabled,
+                effectivePayViaUpi && styles.upiCheckboxRowActive,
+              ]}
+              onPress={handleToggleUpi}
+              activeOpacity={0.75}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: effectivePayViaUpi, disabled: isUpiLocked }}
+            >
+              <View style={styles.upiCheckLeft}>
+                <View
+                  style={[
+                    styles.checkboxBox,
+                    effectivePayViaUpi && styles.checkboxBoxChecked,
+                    isUpiLocked && styles.checkboxBoxLocked,
+                  ]}
+                >
+                  {effectivePayViaUpi && (
+                    <Check size={11} color={THEME.colors.primaryForeground} strokeWidth={3} />
                   )}
                 </View>
-                <Text style={styles.upiSubText}>
-                  {isReceiverViewer
-                    ? 'Cannot pay yourself via UPI'
-                    : !receiverId
-                    ? 'Select recipient first'
-                    : hasUpiId
-                    ? 'Launches GPay, PhonePe, Paytm, or CRED with exact amount'
-                    : `${receiverDisplayName} has not setup their UPI VPA`}
-                </Text>
+
+                <View style={styles.upiTextCol}>
+                  <View style={styles.upiTitleRow}>
+                    <Text style={[styles.upiTitleText, isUpiLocked && styles.upiTitleTextDisabled]}>
+                      Pay via UPI App
+                    </Text>
+                    {isReceiverViewer ? (
+                      <View style={styles.vpaNoticeBadge}>
+                        <Text style={styles.vpaNoticeText}>You are recipient</Text>
+                      </View>
+                    ) : !receiverId ? (
+                      <View style={styles.vpaNoticeBadge}>
+                        <Text style={styles.vpaNoticeText}>No recipient</Text>
+                      </View>
+                    ) : hasUpiId ? (
+                      <View style={styles.vpaBadge}>
+                        <Text style={styles.vpaBadgeText} numberOfLines={1}>
+                          {receiverUpiId}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.vpaMissingBadge}>
+                        <Text style={styles.vpaMissingText}>VPA Missing</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={styles.upiSubText}>
+                    {isReceiverViewer
+                      ? 'Cannot pay yourself via UPI'
+                      : !receiverId
+                      ? 'Select recipient first'
+                      : hasUpiId
+                      ? 'Launches GPay, PhonePe, Paytm, or CRED with exact amount'
+                      : `${receiverDisplayName} has not setup their UPI VPA`}
+                  </Text>
+                </View>
               </View>
-            </View>
-          </TouchableOpacity>
+            </TouchableOpacity>
+          ) : null}
 
           {/* The ONLY Main Button */}
           <PrimaryActionButton
@@ -2062,5 +2206,36 @@ const styles = StyleSheet.create({
   groupMetaText: {
     fontSize: 11,
     color: THEME.colors.textMuted,
+  },
+  debtHintRow: {
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 10,
+  },
+  debtHintPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: THEME.radius.full,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+  },
+  debtHintText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  debtExactText: {
+    fontSize: 11,
+    color: THEME.colors.success,
+    fontWeight: '600',
+  },
+  debtSubText: {
+    fontSize: 11,
+    color: THEME.colors.textMuted,
+  },
+  debtWarnText: {
+    fontSize: 11,
+    color: THEME.colors.warning,
+    fontWeight: '600',
   },
 });

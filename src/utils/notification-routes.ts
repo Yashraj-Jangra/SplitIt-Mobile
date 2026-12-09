@@ -71,6 +71,9 @@ export function resolveNotificationRouteFromData(
     typeof settlementId === 'string' && settlementId ? encodeURIComponent(settlementId) : '';
   const tId = typeof ticketId === 'string' && ticketId ? encodeURIComponent(ticketId) : '';
 
+  if ((type === 'expense_deleted' || type === 'settlement_deleted') && gId) {
+    return `/groups/${gId}`;
+  }
   if (eId && gId) {
     return `/expenses/${eId}?groupId=${gId}`;
   }

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -58,6 +58,25 @@ export const GroupAnalysisTab: React.FC<GroupAnalysisTabProps> = ({
   const [frequency, setFrequency] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [expandedCategories, setExpandedCategories] = useState(false);
   const [selectedMemberSlice, setSelectedMemberSlice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedMemberSlice(null);
+  }, [dateRange]);
+
+  const activePreset = useMemo(() => {
+    if (!dateRange.from && !dateRange.to) return 'all';
+    if (!dateRange.from || !dateRange.to) return null;
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const thirtyAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
+    const sameDay = (a: Date, b: Date) =>
+      a.getFullYear() === b.getFullYear() &&
+      a.getMonth() === b.getMonth() &&
+      a.getDate() === b.getDate();
+    if (sameDay(dateRange.from, monthStart) && sameDay(dateRange.to, now)) return 'thisMonth';
+    if (sameDay(dateRange.from, thirtyAgo) && sameDay(dateRange.to, now)) return '30d';
+    return null;
+  }, [dateRange]);
 
   // Filter expenses by date range
   const filteredExpenses = useMemo(() => {
@@ -283,20 +302,26 @@ export const GroupAnalysisTab: React.FC<GroupAnalysisTabProps> = ({
         {/* Quick Shortcut Pills */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.timePresetsContent}>
           <TouchableOpacity
-            style={[styles.quickPresetPill, !dateRange.from && !dateRange.to && styles.quickPresetPillActive]}
+            style={[
+              styles.quickPresetPill,
+              activePreset === 'all' && [styles.quickPresetPillActive, { borderColor: currentAccent.primary }],
+            ]}
             onPress={() => {
               haptics.tap();
               setDateRange({ from: null, to: null });
             }}
             activeOpacity={0.7}
           >
-            <Text style={[styles.quickPresetText, !dateRange.from && !dateRange.to && { color: currentAccent.primary }]}>
+            <Text style={[styles.quickPresetText, activePreset === 'all' && { color: currentAccent.primary }]}>
               All Time
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.quickPresetPill}
+            style={[
+              styles.quickPresetPill,
+              activePreset === 'thisMonth' && [styles.quickPresetPillActive, { borderColor: currentAccent.primary }],
+            ]}
             onPress={() => {
               haptics.tap();
               const now = new Date();
@@ -307,22 +332,29 @@ export const GroupAnalysisTab: React.FC<GroupAnalysisTabProps> = ({
             }}
             activeOpacity={0.7}
           >
-            <Text style={styles.quickPresetText}>This Month</Text>
+            <Text style={[styles.quickPresetText, activePreset === 'thisMonth' && { color: currentAccent.primary }]}>
+              This Month
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.quickPresetPill}
+            style={[
+              styles.quickPresetPill,
+              activePreset === '30d' && [styles.quickPresetPillActive, { borderColor: currentAccent.primary }],
+            ]}
             onPress={() => {
               haptics.tap();
               const now = new Date();
               setDateRange({
-                from: new Date(Date.now() - 30 * 86400000),
+                from: new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29),
                 to: now,
               });
             }}
             activeOpacity={0.7}
           >
-            <Text style={styles.quickPresetText}>Last 30D</Text>
+            <Text style={[styles.quickPresetText, activePreset === '30d' && { color: currentAccent.primary }]}>
+              Last 30D
+            </Text>
           </TouchableOpacity>
         </ScrollView>
       </View>
@@ -600,7 +632,7 @@ const styles = StyleSheet.create({
   quickPresetText: {
     fontSize: 11,
     fontWeight: '600',
-    color: THEME.colors.textMuted,
+    color: THEME.colors.textSecondary,
   },
 
   /* Metrics Ribbon */

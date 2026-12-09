@@ -24,9 +24,16 @@ export function areParticipantsValid(
   return participants.every((p) => {
     if (!p || typeof p !== 'object') return false;
 
-    // Check amount: must be a valid non-NaN number
+    // Check amount: must be a valid finite non-negative number
+    if (
+      p.amountOwed === null ||
+      p.amountOwed === undefined ||
+      (typeof p.amountOwed === 'string' && p.amountOwed.trim() === '')
+    ) {
+      return false;
+    }
     const amt = typeof p.amountOwed === 'number' ? p.amountOwed : Number(p.amountOwed);
-    if (isNaN(amt) || p.amountOwed === null || p.amountOwed === undefined) {
+    if (!Number.isFinite(amt) || amt < 0) {
       return false;
     }
 
@@ -104,10 +111,11 @@ export function formatParticipantOwedText(
     return 'Loading split...';
   }
 
-  const amtNum =
-    typeof participant.amountOwed === 'number' && !isNaN(participant.amountOwed)
+  const rawAmt =
+    typeof participant.amountOwed === 'number'
       ? participant.amountOwed
-      : Number(participant.amountOwed) || 0;
+      : Number(participant.amountOwed);
+  const amtNum = Number.isFinite(rawAmt) ? rawAmt : 0;
 
   const formattedAmount = `${currencySymbol}${amtNum.toFixed(2)}`;
 
@@ -142,8 +150,8 @@ export function formatPayerText(
       ? payerName.trim()
       : 'Member';
 
-  const amtNum =
-    typeof amount === 'number' && !isNaN(amount) ? amount : Number(amount) || 0;
+  const rawAmt = typeof amount === 'number' ? amount : Number(amount);
+  const amtNum = Number.isFinite(rawAmt) ? rawAmt : 0;
 
   return `${safeName} paid ${currencySymbol}${amtNum.toFixed(2)}`;
 }

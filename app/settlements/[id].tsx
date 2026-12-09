@@ -35,6 +35,7 @@ import { deduplicateExpenseLogs } from '../../src/services/expense.service';
 import { ElongatedArrowRight } from '../../src/components/common/ElongatedArrowRight';
 import { THEME } from '../../src/constants/theme';
 import { settlementService, SettlementDetailModel } from '../../src/services/settlement.service';
+import { groupService } from '../../src/services/group.service';
 import { authService } from '../../src/services/auth.service';
 import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 import { haptics } from '../../src/services/haptics.service';
@@ -114,9 +115,12 @@ export default function SettlementDetailScreen() {
   const [cachedUserId, setCachedUserId] = useState<string | null>(null);
   const [commentInput, setCommentInput] = useState('');
   const [isSendingComment, setIsSendingComment] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
 
   const activeGroupId = settlement?.groupId || groupId || rawGroupId;
+  const cachedGroup = activeGroupId ? groupService.getInMemoryGroupDetail(activeGroupId) : null;
+  const isArchivedGroup = Boolean(cachedGroup?.archived || cachedGroup?.archivedAt);
   const { handleBack } = useSafeBack({
     fallbackRoute: activeGroupId ? `/groups/${activeGroupId}` : '/(tabs)/groups',
   });
@@ -133,7 +137,9 @@ export default function SettlementDetailScreen() {
 
   const fetchSettlement = useCallback(async () => {
     try {
-      const data = await settlementService.getSettlementDetails(settlementId, groupId || undefined);
+      const data = await settlementService.getSettlementDetails(settlementId, groupId || undefined, {
+        forceRefresh: true,
+      });
       if (data) {
         setSettlement(data);
         if (data.groupId && !groupId) {
@@ -174,14 +180,14 @@ export default function SettlementDetailScreen() {
 
   useEffect(() => {
     const unsub = appEventEmitter.on('data-changed', (event) => {
+      if (event?.type === 'comment_added') return;
       if (
         !event ||
         event.settlementId === settlementId ||
         event.groupId === groupId ||
         event.type === 'app_resumed' ||
         event.type === 'network_reconnected' ||
-        event.type === 'settlement_updated' ||
-        event.type === 'comment_added'
+        event.type === 'settlement_updated'
       ) {
         fetchSettlement();
       }
@@ -190,6 +196,11 @@ export default function SettlementDetailScreen() {
   }, [settlementId, groupId, fetchSettlement]);
 
   const handleOpenEdit = () => {
+    if (isArchivedGroup) {
+      haptics.warning();
+      Alert.alert('Archived Group', 'Settlements in an archived group cannot be modified.');
+      return;
+    }
     if (!requireOnline('edit this settlement')) return;
     haptics.tap();
     router.push({
@@ -202,6 +213,12 @@ export default function SettlementDetailScreen() {
   };
 
   const handleDelete = () => {
+    if (isDeleting) return;
+    if (isArchivedGroup) {
+      haptics.warning();
+      Alert.alert('Archived Group', 'Settlements in an archived group cannot be deleted.');
+      return;
+    }
     if (!requireOnline('delete a settlement')) return;
     haptics.warning();
     Alert.alert(
@@ -213,18 +230,26 @@ export default function SettlementDetailScreen() {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            const targetGroupId = settlement?.groupId || groupId;
-            const res = await settlementService.deleteSettlement(settlementId, targetGroupId);
-            if (res.success) {
-              haptics.destructive();
-              if (router.canGoBack()) {
-                router.back();
+            setIsDeleting(true);
+            try {
+              const targetGroupId = settlement?.groupId || groupId;
+              const res = await settlementService.deleteSettlement(settlementId, targetGroupId);
+              if (res.success) {
+                haptics.destructive();
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.replace(targetGroupId ? `/groups/${targetGroupId}` : '/(tabs)/groups');
+                }
               } else {
-                router.replace(targetGroupId ? `/groups/${targetGroupId}` : '/(tabs)/groups');
+                haptics.error();
+                Alert.alert('Error', res.error || 'Failed to delete settlement.');
               }
-            } else {
+            } catch (err: any) {
               haptics.error();
-              Alert.alert('Error', res.error || 'Failed to delete settlement.');
+              Alert.alert('Error', err?.message || 'Failed to delete settlement.');
+            } finally {
+              setIsDeleting(false);
             }
           },
         },
@@ -233,21 +258,25 @@ export default function SettlementDetailScreen() {
   };
 
   const handleSendComment = async () => {
-    if (!requireOnline('post comments')) return;
     const text = commentInput.trim();
     if (!text || isSendingComment) return;
 
     setIsSendingComment(true);
     haptics.confirm();
 
-    const newLog = await settlementService.addSettlementComment(settlementId, text);
-    setSettlement((prev) => (prev ? { ...prev, logs: [...prev.logs, newLog] } : prev));
-    setCommentInput('');
-    setIsSendingComment(false);
-
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 200);
+    try {
+      const newLog = await settlementService.addSettlementComment(settlementId, text, activeGroupId);
+      setSettlement((prev) => (prev ? { ...prev, logs: [...prev.logs, newLog] } : prev));
+      setCommentInput('');
+      setTimeout(() => {
+        scrollViewRef.current?.scrollToEnd({ animated: true });
+      }, 200);
+    } catch {
+      haptics.error();
+      Alert.alert('Error', 'Could not save note on this device.');
+    } finally {
+      setIsSendingComment(false);
+    }
   };
 
   const rawAmount = Math.round((settlement?.amount || parseFloat(params.amount || '0') || 0) * 100) / 100;
@@ -310,12 +339,17 @@ export default function SettlementDetailScreen() {
 
           <TouchableOpacity
             onPress={handleDelete}
-            style={styles.frostedIconButton}
+            disabled={isDeleting}
+            style={[styles.frostedIconButton, isDeleting && { opacity: 0.4 }]}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
             accessibilityLabel="Delete settlement"
           >
-            <Trash2 size={18} color={THEME.colors.critical} />
+            {isDeleting ? (
+              <QuantumSpinner size={16} color={THEME.colors.critical} />
+            ) : (
+              <Trash2 size={18} color={THEME.colors.critical} />
+            )}
           </TouchableOpacity>
         </View>
       </View>
@@ -426,6 +460,14 @@ export default function SettlementDetailScreen() {
                 <View style={styles.statusPill}>
                   <CheckCircle2 size={12} color={THEME.colors.palette.emerald} />
                   <Text style={styles.statusPillText}>Payment Settled</Text>
+                  <Text style={styles.statusPillDot}>•</Text>
+                  <Text style={styles.statusPillDate}>
+                    {(settlement?.method || 'cash').toLowerCase() === 'upi'
+                      ? 'UPI'
+                      : (settlement?.method || '').toLowerCase() === 'bank_transfer'
+                      ? 'Bank'
+                      : 'Cash'}
+                  </Text>
                   <Text style={styles.statusPillDot}>•</Text>
                   <Text style={styles.statusPillDate}>{settlement?.date || params.date || 'Today'}</Text>
                 </View>
@@ -562,7 +604,7 @@ export default function SettlementDetailScreen() {
           <View style={styles.commentInputContainer}>
             <TextInput
               style={styles.commentTextInput}
-              placeholder="Add a comment..."
+              placeholder="Add a note (saved on this device)..."
               placeholderTextColor={THEME.colors.textMuted}
               value={commentInput}
               onChangeText={setCommentInput}

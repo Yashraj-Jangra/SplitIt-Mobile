@@ -110,7 +110,7 @@ export default function GroupsScreen() {
   const router = useRouter();
   const isNavigatingRef = useRef(false);
   const { user: authUser } = useAuth();
-  const { currencySymbol } = useCurrency();
+  const { formatCurrency } = useCurrency();
   const { currentAccent } = useAppTheme();
   const [groups, setGroups] = useState<GroupListItem[]>(() => groupService.getInMemoryGroups());
   const [loading, setLoading] = useState(() => groupService.getInMemoryGroups().length === 0);
@@ -139,6 +139,7 @@ export default function GroupsScreen() {
   const handleDismissDemo = async () => {
     haptics.saveSuccess();
     const uid = authUser?.id || '';
+    setLoading(true);
     setIsDemoDismissed(true);
     await demoService.dismissDemoMode(uid);
     groupService.clearCache();
@@ -149,9 +150,11 @@ export default function GroupsScreen() {
     await storageService.setItem(STORAGE_KEYS.BALANCE_SUMMARY(uid), null);
     setGroups([]);
     await loadGroups(true);
+    appEventEmitter.emit('data-changed', { type: 'demo_dismissed' });
   };
 
   const loadGroups = async (forceRefresh = false) => {
+    lastFetchRef.current = Date.now();
     try {
       const data = await groupService.getUserGroups({ forceRefresh });
       setGroups(data || []);
@@ -232,6 +235,9 @@ export default function GroupsScreen() {
         setGroups([]);
         return;
       }
+      if (event?.type === 'demo_dismissed') {
+        setIsDemoDismissed(true);
+      }
       loadGroups(true);
     });
     return unsubscribe;
@@ -280,8 +286,8 @@ export default function GroupsScreen() {
       // Filter tab
       if (activeFilter === 'archived' && !g.archived) return false;
       if (activeFilter !== 'archived' && g.archived) return false;
-      if (activeFilter === 'owed' && g.userNetBalance <= 0) return false;
-      if (activeFilter === 'owe' && g.userNetBalance >= 0) return false;
+      if (activeFilter === 'owed' && g.userNetBalance <= 0.01) return false;
+      if (activeFilter === 'owe' && g.userNetBalance >= -0.01) return false;
 
       // Search keyword
       if (!searchQuery.trim()) return true;
@@ -295,13 +301,17 @@ export default function GroupsScreen() {
     return sortGroups(filtered, sortBy);
   }, [groups, activeFilter, searchQuery, sortBy]);
 
+  const activeCircleCount = useMemo(() => groups.filter((g) => !g.archived).length, [groups]);
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       {/* Editorial Header */}
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Groups</Text>
-          <Text style={styles.subtitle}>{groups.length} active circles</Text>
+          <Text style={styles.subtitle}>
+            {activeCircleCount} active {activeCircleCount === 1 ? 'circle' : 'circles'}
+          </Text>
         </View>
 
         <TouchableOpacity
@@ -311,6 +321,8 @@ export default function GroupsScreen() {
             router.push('/groups/new');
           }}
           activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Create new group"
         >
           <Plus size={18} color={THEME.colors.primaryForeground} strokeWidth={2.5} />
         </TouchableOpacity>
@@ -386,6 +398,9 @@ export default function GroupsScreen() {
                 },
               ]}
               activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={`Filter by ${pill.label}`}
+              accessibilityState={{ selected: isActive }}
               onPress={() => {
                 haptics.tap();
                 setActiveFilter(pill.id as FilterType);
@@ -442,14 +457,34 @@ export default function GroupsScreen() {
                 <Users size={30} color={THEME.colors.textMuted} />
               </View>
               <Text style={styles.emptyTitle}>
-                {searchQuery ? 'No matching groups' : 'No groups here'}
+                {searchQuery
+                  ? 'No matching groups'
+                  : activeFilter !== 'all'
+                  ? `No ${activeFilter === 'archived' ? 'archived' : activeFilter === 'owed' ? 'owed' : 'owing'} groups`
+                  : 'No groups here'}
               </Text>
               <Text style={styles.emptySubtitle}>
                 {searchQuery
                   ? `No groups found for "${searchQuery}".`
+                  : activeFilter !== 'all'
+                  ? 'Try switching filters or clearing your search.'
                   : 'Create a group to start splitting expenses with friends.'}
               </Text>
-              {!searchQuery && (
+              {searchQuery || activeFilter !== 'all' ? (
+                <TouchableOpacity
+                  style={[styles.emptyCtaBtn, { backgroundColor: currentAccent.primary }]}
+                  onPress={() => {
+                    haptics.tap();
+                    setSearchQuery('');
+                    setActiveFilter('all');
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reset group filters"
+                >
+                  <Text style={styles.emptyCtaText}>Reset Filters</Text>
+                </TouchableOpacity>
+              ) : (
                 <TouchableOpacity
                   style={[styles.emptyCtaBtn, { backgroundColor: currentAccent.primary }]}
                   onPress={() => router.push('/groups/new')}
@@ -513,9 +548,9 @@ export default function GroupsScreen() {
                         ]}
                       >
                         {isOwed
-                          ? `+${currencySymbol}${group.userNetBalance.toLocaleString('en-IN')}`
+                          ? `+${formatCurrency(group.userNetBalance, { decimals: 0 })}`
                           : isOwe
-                          ? `-${currencySymbol}${Math.abs(group.userNetBalance).toLocaleString('en-IN')}`
+                          ? `-${formatCurrency(Math.abs(group.userNetBalance), { decimals: 0 })}`
                           : 'Settled'}
                       </Text>
                     </View>
@@ -559,7 +594,7 @@ export default function GroupsScreen() {
 
                       {/* Total Spent Stat */}
                       <Text style={styles.totalSpentText}>
-                        {currencySymbol}{(group.totalExpenses || 0).toLocaleString('en-IN')} spent
+                        {formatCurrency(group.totalExpenses || 0, { decimals: 0 })} spent
                       </Text>
                     </View>
                   </View>

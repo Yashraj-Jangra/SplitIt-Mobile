@@ -165,3 +165,56 @@ export function clampDateToBounds(
   }
   return result;
 }
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Computes the inclusive local calendar-day span and matching preceding comparison window
+ * for analytics date filters (handles open-ended start dates without collapsing to 1 day).
+ */
+export function getPreviousComparisonWindow(
+  from: Date,
+  to: Date | null,
+  referenceNow: Date = new Date()
+): { effectiveTo: Date; prevFrom: Date; prevTo: Date; daysInPeriod: number } {
+  const fromDay = new Date(from.getFullYear(), from.getMonth(), from.getDate(), 0, 0, 0, 0);
+  let effectiveToDay: Date;
+
+  if (to && !isNaN(to.getTime())) {
+    effectiveToDay = new Date(to.getFullYear(), to.getMonth(), to.getDate(), 23, 59, 59, 999);
+  } else if (startOfLocalDay(fromDay) <= startOfLocalDay(referenceNow)) {
+    effectiveToDay = new Date(
+      referenceNow.getFullYear(),
+      referenceNow.getMonth(),
+      referenceNow.getDate(),
+      23,
+      59,
+      59,
+      999
+    );
+  } else {
+    effectiveToDay = new Date(from.getFullYear(), from.getMonth(), from.getDate(), 23, 59, 59, 999);
+  }
+
+  const endMidnight = startOfLocalDay(effectiveToDay);
+  const startMidnight = startOfLocalDay(fromDay);
+  const daysInPeriod = Math.max(1, Math.round((endMidnight - startMidnight) / MS_PER_DAY) + 1);
+
+  const prevTo = new Date(from.getFullYear(), from.getMonth(), from.getDate() - 1, 23, 59, 59, 999);
+  const prevFrom = new Date(
+    prevTo.getFullYear(),
+    prevTo.getMonth(),
+    prevTo.getDate() - (daysInPeriod - 1),
+    0,
+    0,
+    0,
+    0
+  );
+
+  return {
+    effectiveTo: effectiveToDay,
+    prevFrom,
+    prevTo,
+    daysInPeriod,
+  };
+}

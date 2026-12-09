@@ -128,13 +128,20 @@ export const GroupPickerModal: React.FC<GroupPickerModalProps> = ({
             value={search}
             onChangeText={setSearch}
             autoCapitalize="none"
+            returnKeyType="search"
+            clearButtonMode="while-editing"
             multiline={false}
             numberOfLines={1}
           />
         </View>
       )}
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContent}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
         {/* Optional "None / Auto-pick" option (for settings screen) */}
         {allowNoneOption && (
           <TouchableOpacity

@@ -8,6 +8,7 @@ import Animated, {
   withTiming,
   Easing,
   cancelAnimation,
+  useReducedMotion,
 } from 'react-native-reanimated';
 import { useAppTheme } from '../../contexts/theme.context';
 
@@ -82,9 +83,15 @@ function QuantumLogoRotating({
 }: QuantumLogoProps) {
   const { currentAccent } = useAppTheme();
   const effectiveColor = color || currentAccent.primary;
+  const reduceMotion = useReducedMotion();
   const rotation = useSharedValue(0);
 
   useEffect(() => {
+    if (reduceMotion) {
+      cancelAnimation(rotation);
+      rotation.value = 0;
+      return;
+    }
     rotation.value = withRepeat(
       withTiming(360, {
         duration: spinDuration,
@@ -96,7 +103,7 @@ function QuantumLogoRotating({
     return () => {
       cancelAnimation(rotation);
     };
-  }, [rotation, spinDuration]);
+  }, [reduceMotion, rotation, spinDuration]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${rotation.value}deg` }],

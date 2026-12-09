@@ -47,6 +47,7 @@ import { PressableScale } from '../../src/components/common/PressableScale';
 import { appEventEmitter } from '../../src/services/event-emitter';
 import { ObligationsModal } from '../../src/components/dashboard/ObligationsModal';
 import { sortGroups, GroupSortOption } from '../../src/utils/group-sort';
+import { parseExpenseDisplayDate } from '../../src/utils/date-utils';
 import { notificationService } from '../../src/services/notification.service';
 import { updateService, compareVersions, type UpdateInfo } from '../../src/services/update.service';
 import { UpdateModal } from '../../src/components/common/UpdateModal';
@@ -130,6 +131,7 @@ export default function HomeScreen() {
   const handleDismissDemo = async () => {
     haptics.saveSuccess();
     const uid = currentUser?.id || authUser?.id || '';
+    setLoading(true);
     setIsDemoDismissed(true);
     await demoService.dismissDemoMode(uid);
     groupService.clearCache();
@@ -144,9 +146,11 @@ export default function HomeScreen() {
     setSettlements([]);
     setBalanceSummary(null);
     await loadData(true);
+    appEventEmitter.emit('data-changed', { type: 'demo_dismissed' });
   };
 
   const loadData = async (forceRefresh = false) => {
+    lastFetchRef.current = Date.now();
     try {
       const user = await authService.getCachedUser();
       setCurrentUser(user);
@@ -259,6 +263,10 @@ export default function HomeScreen() {
         refreshNotificationCount();
         return;
       }
+      if (event?.type === 'demo_dismissed') {
+        setIsDemoDismissed(true);
+        return;
+      }
       storageService.getItem<GroupSortOption>(STORAGE_KEYS.GROUPS_SORT_PREFERENCE).then((saved) => {
         if (saved) setGroupSortBy(saved);
       });
@@ -325,8 +333,8 @@ export default function HomeScreen() {
 
     const combined = [...expEntries, ...setEntries];
     combined.sort((a, b) => {
-      const timeA = new Date(a.rawDate).getTime() || 0;
-      const timeB = new Date(b.rawDate).getTime() || 0;
+      const timeA = parseExpenseDisplayDate(a.rawDate, a.date)?.getTime() || 0;
+      const timeB = parseExpenseDisplayDate(b.rawDate, b.date)?.getTime() || 0;
       return timeB - timeA;
     });
 
@@ -363,6 +371,7 @@ export default function HomeScreen() {
           <View style={styles.headerRight}>
             <TouchableOpacity
               style={styles.iconCircle}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               activeOpacity={0.7}
               onPress={() => {
                 haptics.tap();
@@ -376,6 +385,7 @@ export default function HomeScreen() {
 
             <TouchableOpacity
               style={styles.iconCircle}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               activeOpacity={0.7}
               onPress={() => {
                 haptics.tap();
@@ -389,6 +399,7 @@ export default function HomeScreen() {
 
             <TouchableOpacity
               style={styles.iconCircle}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               activeOpacity={0.7}
               onPress={() => {
                 haptics.tap();
@@ -402,6 +413,7 @@ export default function HomeScreen() {
 
             <TouchableOpacity
               style={styles.iconCircle}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               activeOpacity={0.7}
               onPress={() => {
                 haptics.tap();
@@ -695,8 +707,8 @@ export default function HomeScreen() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pebblesScroll}>
             {displayedHomeGroups.length > 0 ? (
               displayedHomeGroups.map((group) => {
-                const isOwed = group.userNetBalance > 0;
-                const isOwe = group.userNetBalance < 0;
+                const isOwed = group.userNetBalance > 0.01;
+                const isOwe = group.userNetBalance < -0.01;
 
                 return (
                   <PressableScale

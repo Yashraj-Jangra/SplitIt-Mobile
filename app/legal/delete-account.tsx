@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
-  Platform,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -104,7 +103,7 @@ export default function DeleteAccountScreen() {
       </View>
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         keyboardVerticalOffset={0}
         style={{ flex: 1 }}
       >
@@ -155,6 +154,7 @@ export default function DeleteAccountScreen() {
               placeholderTextColor={THEME.colors.textMuted}
               autoCapitalize="characters"
               returnKeyType="done"
+              onSubmitEditing={handleDeleteAccount}
             />
           </View>
 
