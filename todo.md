@@ -1,5 +1,10 @@
 # SplitIt-Mobile Tracking Tracker (`todo.md`)
 
+- **Version 1.3.6 (Build 12) Release Build, Docs & Repo Sync (`dev` == `main` at `9b59b18`)** 📌 🚀 📦 ✅:
+  - Built signed universal Android APK [`SplitIt-v1.3.6.apk`](file:///d:/Projects/SplitIt-Mobile/SplitIt-v1.3.6.apk) (`135,832,717 bytes` / `129.5 MB`, SHA256 `b9813727cb236cd0e5fad03a41023deb731af45e8eabe8ef38d7a32cfc720bd4`, v2 cert SHA256 `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`) after regenerating Android native project (`versionCode 12`, `versionName "1.3.6"`).
+  - Updated [`RELEASE.md`](file:///d:/Projects/SplitIt-Mobile/RELEASE.md) with `v1.3.6` (Build `12`) checksums/notes and `v1.3.5` (Build `11`) summary.
+  - Synchronized `origin/dev` and `SplitIt-Web` (`dev` + `master` + `CHANGELOG.md` + `RELEASE.md` + `v0.6.0` GitHub Release + PR #26).
+
 - **Version 1.3.6 (Build 12) Bump & Release PR (`dev` -> `main`)** 📌 🚀 ✅:
   - Bumped synchronized manifests to `1.3.6` (Build `12`) across [`package.json`](file:///d:/Projects/SplitIt-Mobile/package.json), [`app.json`](file:///d:/Projects/SplitIt-Mobile/app.json), [`update.service.ts`](file:///d:/Projects/SplitIt-Mobile/src/services/update.service.ts), [`support/new.tsx`](file:///d:/Projects/SplitIt-Mobile/app/support/new.tsx), [`.github/workflows/build-ios.yml`](file:///d:/Projects/SplitIt-Mobile/.github/workflows/build-ios.yml), and [`CHANGELOG.md`](file:///d:/Projects/SplitIt-Mobile/CHANGELOG.md).
   - Refactored and kept relevant [`SplitOptionsModal.tsx`](file:///d:/Projects/SplitIt-Mobile/src/components/expenses/SplitOptionsModal.tsx) improvements (`af315be`) while preserving pure state updaters, explicit `totalAmount <= 0` save validation, and `<TextInput>` focus tracking.
