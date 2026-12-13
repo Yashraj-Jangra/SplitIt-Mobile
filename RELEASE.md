@@ -4,6 +4,52 @@ Official release documentation and binaries for the SplitIt Mobile app.
 
 ---
 
+## [v1.3.6] - 2026-12-13
+
+> **Target OS**: Android 10+ (API 29+) (iOS IPA skipped for this release; workflow artifacts updated to `SplitIt-v1.3.6.ipa`)  
+> **Build Number**: `12`  
+> **Package**: `com.splitit.app`
+
+### 📦 Artifacts & Downloads
+
+| File | Type | Size | SHA256 Checksum |
+| :--- | :--- | :--- | :--- |
+| **`SplitIt-v1.3.6.apk`** | Android Release APK | `129.5 MB` (`135,832,717 bytes`) | `b9813727cb236cd0e5fad03a41023deb731af45e8eabe8ef38d7a32cfc720bd4` |
+
+```bash
+# Verify checksum on Windows (PowerShell)
+Get-FileHash -Algorithm SHA256 .\SplitIt-v1.3.6.apk
+
+# Verify checksum on Linux / macOS
+sha256sum SplitIt-v1.3.6.apk
+```
+
+### 🚀 Highlights & Changelog
+
+- **Analytics, Settlements, Receipts & Expense Forms**:
+  - Attributed personal spend to actual consumption (`yourOwed`) with open-window comparisons (`analysis/index.tsx`); fixed UPI zero-amount omission & return sync (`upi.ts`, `settlements/[id].tsx`, `settle/qr.tsx`, `settle/new.tsx`).
+  - Hardened receipt scanner upload URLs & stack return, expense edit hydration, local note ordering, unsaved-change exit confirmation, and reconciled live split sublines in `SplitOptionsModal.tsx`.
+- **Groups, Budgets, Home, Search, Charts & Pickers**:
+  - Added uncached offline retry views, Leave Group flow, and fixed `'settlements'` filter typo across `groups/[id]/*`; fixed Day-31 budget rollover, future-month surplus illusions, `% of cap` bars, and allocation overflow warnings.
+  - Migrated chart scrubbing to native RNGH `GestureDetector`, fixed 1-point timeline baselines, added quick month/year picking & 1D/7D range presets (`DatePickerModal`, `DateRangePickerModal`), prevented `BottomSheetModal` double opens, and virtualized full-history `UniversalSearchModal`.
+- **AI, Notifications, Support, Auth, Accessibility & Core (`@splitit/core`)**:
+  - Protected fenced code blocks and tight lists in `AiMarkdownView` with internal route deep-linking; added near-bottom scroll locking, Retry actions without burning session quota, and budget cache invalidation in `ai/chat.tsx` & `ai.service.ts`.
+  - Added in-flight deduplication, serialized notification preference saves, `'closed'` ticket tab filtering fix, and offline retry UI; deferred cold-start notification routing until auth readiness (`app/_layout.tsx`), aligned 8-character password validation & autofill attributes, honored OS Reduce Motion (`QuantumLogo`, `OfflineBanner`), removed custom-scheme `autoVerify` from `app.json`, and refined keyword specificity, cent-precision history diffs, and local `YYYY-MM-DD` balance history parsing in `@splitit/core`.
+
+---
+
+## [v1.3.5] - 2026-12-07
+
+> **Target OS**: Source release merged in PR #2 (`75dba89` / `af6469d`; standalone binary superseded by `v1.3.6`)  
+> **Build Number**: `11`  
+> **Package**: `com.splitit.app`
+
+- Unified API headers & debounced HTTP 401 session expiry (`api-headers.ts`, `auth.service.ts`, `auth.context.tsx`).
+- Removed offline fake-success mutations & mocks across group, settlement, support, notification, AI, and account deletion flows.
+- Added $O(n \log n)$ largest-remainder split reconciliation, escaped category keyword regexes, safe local-day date bounds, Android UPI `<queries>` declarations, Reanimated skeleton loaders, and row-tap toggling across `Equally`/`By shares` split modes.
+
+---
+
 ## [v1.3.4] - 2026-11-20
 
 > **Target OS**: Android 10+ (API 29+) (iOS build skipped for this release)  
